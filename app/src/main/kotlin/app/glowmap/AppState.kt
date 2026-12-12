@@ -184,7 +184,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     destination = place
     scope.launch {
       try {
-        setRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
+        useRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
       } catch (e: Exception) {
         message = "No route found: ${e.message}"
         destination = null
@@ -192,7 +192,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     }
   }
 
-  private fun setRoute(new: Route) {
+  private fun useRoute(new: Route) {
     route = new
     track = RouteTrack(new)
     routeLine = null
@@ -264,7 +264,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val place = destination ?: return
     scope.launch {
       try {
-        setRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
+        useRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
         spoken.clear()
         speak("Rerouting")
         guide(here)

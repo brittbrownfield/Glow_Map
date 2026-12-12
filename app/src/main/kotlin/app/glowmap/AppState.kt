@@ -106,9 +106,12 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   @SuppressLint("MissingPermission")
   fun startLocation() {
     val manager = locationManager ?: return
-    listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-      .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
-      .forEach { provider ->
+    val providers =
+      listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter {
+        runCatching { manager.isProviderEnabled(it) }.getOrDefault(false)
+      }
+    if (providers.isEmpty()) message = "Location is off. Turn it on in your phone's settings."
+    providers.forEach { provider ->
         runCatching { manager.getLastKnownLocation(provider) }.getOrNull()?.let {
           if (location == null) onLocation(it)
         }

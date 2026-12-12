@@ -8,3 +8,8 @@ A navigation app with a glowing day, dusk and night map style, built on MapLibre
   The build needs a `GLOW_KEY_PASSWORD` repository secret of 8 or more characters.
 
 `preview/` holds the first style preview.
+
+## Install
+
+Download `glow-map.apk` from the latest release:
+https://github.com/brittbrownfield/Glow_Map/releases/download/glow-map-latest/glow-map.apk

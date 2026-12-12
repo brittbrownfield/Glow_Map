@@ -66,6 +66,10 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   var searching by mutableStateOf(false)
     private set
 
+  /** The last search by text found nothing. */
+  var noResults by mutableStateOf(false)
+    private set
+
   var destination by mutableStateOf<Place?>(null)
     private set
 
@@ -169,6 +173,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   fun onQueryChange(text: String) {
     query = text
     category = null
+    noResults = false
     searchJob?.cancel()
     if (text.trim().length < 3) {
       results = emptyList()
@@ -191,8 +196,15 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private suspend fun runSearch(text: String, quiet: Boolean) {
     searching = true
     try {
-      results = searchPlaces(text, location?.latitude, location?.longitude)
-      if (results.isEmpty() && !quiet) message = "Nothing found for \"$text\""
+      // extra words like "downtown" can hide a match, so fewer words get a try
+      var words = text.split(Regex("\\s+"))
+      var found = searchPlaces(text, location?.latitude, location?.longitude)
+      while (found.isEmpty() && words.size > 1) {
+        words = words.dropLast(1)
+        found = searchPlaces(words.joinToString(" "), location?.latitude, location?.longitude)
+      }
+      results = found
+      noResults = found.isEmpty()
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -231,6 +243,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     query = ""
     category = null
     results = emptyList()
+    noResults = false
     searching = false
   }
 

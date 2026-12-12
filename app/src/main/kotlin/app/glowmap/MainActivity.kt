@@ -254,6 +254,14 @@ private fun SearchPanel(state: AppState) {
         }
       }
     }
+    if (state.noResults && state.query.isNotBlank() && !state.searching) {
+      Text(
+        "No places match \"${state.query.trim()}\". Try the name only, like \"Grapevine Mills\".",
+        color = Color.White,
+        fontSize = 14.sp,
+        modifier = Modifier.fillMaxWidth().glass().padding(16.dp),
+      )
+    }
     if (state.results.isNotEmpty()) {
       LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).glass()) {
         items(state.results) { place ->

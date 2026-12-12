@@ -69,7 +69,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.cos
@@ -92,16 +91,12 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     MapLibre.getInstance(this)
-    state = AppState(applicationContext, lifecycleScope)
+    state = Glow.state(this)
     setContent {
       MaterialTheme(colorScheme = darkColorScheme(primary = Pink)) { GlowApp(state) }
     }
   }
 
-  override fun onDestroy() {
-    state.close()
-    super.onDestroy()
-  }
 }
 
 private fun Modifier.glass(shape: RoundedCornerShape = RoundedCornerShape(22.dp)) =
@@ -181,7 +176,11 @@ fun GlowApp(state: AppState) {
         Compass(bearing) { map?.easeCamera(CameraUpdateFactory.bearingTo(0.0), 600) }
         state.speedMph?.let {
           Spacer(Modifier.width(12.dp))
-          Speedometer(it)
+          Speedometer(it, limit = state.speedLimit)
+        }
+        state.speedLimit?.let {
+          Spacer(Modifier.width(10.dp))
+          SpeedLimitSign(it)
         }
         Spacer(Modifier.weight(1F))
         if (!state.following && state.location != null) {
@@ -238,6 +237,17 @@ private fun SearchPanel(state: AppState) {
       Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      Favorite.entries.forEach { kind ->
+        Chip(
+          label = kind.label,
+          selected = false,
+          accent = state.favorites[kind] != null,
+          onClick = {
+            focus.clearFocus()
+            state.goFavorite(kind)
+          },
+        )
+      }
       Category.entries.forEach { kind ->
         val selected = state.category == kind
         Box(
@@ -306,6 +316,10 @@ private fun TurnCard(guidance: Guidance) {
     Column {
       Text(formatDistance(guidance.toStep), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
       Text(instruction(guidance.step), color = Color.White.copy(alpha = 0.85F), fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      if (guidance.step.lanes.size > 1 && guidance.toStep < 1200) {
+        Spacer(Modifier.size(8.dp))
+        LaneRow(guidance.step.lanes)
+      }
     }
   }
 }
@@ -340,7 +354,22 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
       color = Mute,
       fontSize = 15.sp,
     )
-    Spacer(Modifier.size(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+      Favorite.entries.forEach { kind ->
+        val saved =
+          state.favorites[kind]?.let {
+            distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) < 30
+          } == true
+        Text(
+          if (saved) "★ ${kind.label}" else "Save as ${kind.label}",
+          color = if (saved) Pink else Mute,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.clickable(enabled = !saved) { state.saveFavorite(kind, place) }.padding(vertical = 6.dp),
+        )
+      }
+    }
+    Spacer(Modifier.size(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       GlassButton("Cancel", onClick = onCancel)
       if (route != null) {
@@ -375,6 +404,67 @@ private fun ThemeChip(choice: ThemeChoice, theme: MapTheme, onClick: () -> Unit)
     Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
   }
 }
+
+/** A US speed limit sign. */
+@Composable
+private fun SpeedLimitSign(mph: Int) {
+  Column(
+    Modifier.width(52.dp).clip(RoundedCornerShape(8.dp)).background(Color.White)
+      .border(2.5.dp, Color.Black, RoundedCornerShape(8.dp)).padding(vertical = 5.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Text("SPEED", color = Color.Black, fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 9.sp)
+    Text("LIMIT", color = Color.Black, fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 9.sp)
+    Text("$mph", color = Color.Black, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 24.sp)
+  }
+}
+
+@Composable
+private fun Chip(label: String, selected: Boolean, accent: Boolean = false, onClick: () -> Unit) {
+  Box(
+    Modifier.clip(RoundedCornerShape(18.dp))
+      .background(if (selected) Pink else Glass)
+      .border(1.dp, if (selected || accent) Pink else GlassEdge, RoundedCornerShape(18.dp))
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 9.dp)
+  ) {
+    Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+  }
+}
+
+/** The lanes at the next turn: the ones that lead along the route are bright. */
+@Composable
+private fun LaneRow(lanes: List<Lane>) {
+  Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    lanes.forEach { lane ->
+      val way = lane.indications.firstOrNull { it != "none" } ?: "straight"
+      Box(
+        Modifier.size(width = 30.dp, height = 34.dp).clip(RoundedCornerShape(6.dp))
+          .background(if (lane.valid) Pink.copy(alpha = 0.35F) else Color.White.copy(alpha = 0.06F)),
+        contentAlignment = Alignment.Center,
+      ) {
+        TurnArrow(
+          laneAngle(way),
+          Modifier.size(24.dp),
+          color = if (lane.valid) Color.White else Color.White.copy(alpha = 0.3F),
+          glow = lane.valid,
+        )
+      }
+    }
+  }
+}
+
+private fun laneAngle(way: String): Float =
+  when (way) {
+    "uturn" -> 180F
+    "sharp left" -> -135F
+    "left" -> -90F
+    "slight left" -> -45F
+    "slight right" -> 45F
+    "right" -> 90F
+    "sharp right" -> 135F
+    else -> 0F
+  }
 
 /** A needle that points north, with an upright N at its tip. */
 @Composable
@@ -417,11 +507,14 @@ private fun Compass(bearing: Double, onClick: () -> Unit) {
   }
 }
 
-/** The current speed, big and round. */
+/** The current speed, big and round. The ring turns red over the limit. */
 @Composable
-private fun Speedometer(mph: Int) {
+private fun Speedometer(mph: Int, limit: Int?) {
+  val over = limit != null && mph > limit + 2
+  val ring = if (over) Color(0xFFFF3B4E) else Pink.copy(alpha = 0.7F)
   Column(
-    Modifier.size(64.dp).clip(CircleShape).background(Glass).border(2.dp, Pink.copy(alpha = 0.7F), CircleShape),
+    Modifier.size(64.dp).clip(CircleShape).background(if (over) Color(0xE0451018) else Glass)
+      .border(if (over) 3.dp else 2.dp, ring, CircleShape),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
@@ -432,17 +525,22 @@ private fun Speedometer(mph: Int) {
 
 /** An arrow that leaves straight up and bends by [angle] degrees, negative to the left. */
 @Composable
-private fun TurnArrow(angle: Float, modifier: Modifier = Modifier) {
+private fun TurnArrow(
+  angle: Float,
+  modifier: Modifier = Modifier,
+  color: Color = Color.White,
+  glow: Boolean = true,
+) {
   Canvas(modifier) {
     val w = size.width
     val h = size.height
     val bend = Offset(w / 2, h * 0.55F)
     val stroke = Stroke(width = w * 0.12F, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    drawLine(Pink.copy(alpha = 0.35F), Offset(w / 2, h * 0.95F), bend, strokeWidth = w * 0.26F, cap = StrokeCap.Round)
-    drawLine(Color.White, Offset(w / 2, h * 0.95F), bend, strokeWidth = stroke.width, cap = StrokeCap.Round)
+    if (glow) drawLine(Pink.copy(alpha = 0.35F), Offset(w / 2, h * 0.95F), bend, strokeWidth = w * 0.26F, cap = StrokeCap.Round)
+    drawLine(color, Offset(w / 2, h * 0.95F), bend, strokeWidth = stroke.width, cap = StrokeCap.Round)
     rotate(angle, bend) {
       val tip = Offset(bend.x, h * 0.12F)
-      drawLine(Color.White, bend, Offset(tip.x, tip.y + h * 0.12F), strokeWidth = stroke.width, cap = StrokeCap.Round)
+      drawLine(color, bend, Offset(tip.x, tip.y + h * 0.12F), strokeWidth = stroke.width, cap = StrokeCap.Round)
       val head =
         Path().apply {
           moveTo(tip.x, tip.y)
@@ -450,7 +548,7 @@ private fun TurnArrow(angle: Float, modifier: Modifier = Modifier) {
           lineTo(tip.x - w * 0.2F, tip.y + h * 0.24F)
           close()
         }
-      drawPath(head, Color.White)
+      drawPath(head, color)
     }
   }
 }

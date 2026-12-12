@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 data class Place(
@@ -16,12 +17,16 @@ data class Place(
   val lon: Double,
 )
 
+/** One lane at a turn: the ways it goes, and whether it leads along the route. */
+data class Lane(val indications: List<String>, val valid: Boolean)
+
 data class Step(
   val type: String,
   val modifier: String,
   val name: String,
   val exit: Int,
   val distance: Double,
+  val lanes: List<Lane> = emptyList(),
 )
 
 data class Route(
@@ -30,6 +35,8 @@ data class Route(
   val distance: Double,
   val duration: Double,
   val steps: List<Step>,
+  /** The speed limit in mph of each piece between two points, null where it's unknown. */
+  val maxSpeedMph: List<Int?> = emptyList(),
 )
 
 private const val USER_AGENT = "GlowMap/1.0 (personal navigation app)"
@@ -141,7 +148,7 @@ suspend fun fetchRoute(fromLat: Double, fromLon: Double, toLat: Double, toLon: D
   val json =
     getJson(
       "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat" +
-        "?overview=full&geometries=geojson&steps=true"
+        "?overview=full&geometries=geojson&steps=true&annotations=maxspeed"
     )
   val route = json.getJSONArray("routes").getJSONObject(0)
   val coords = route.getJSONObject("geometry").getJSONArray("coordinates")
@@ -150,7 +157,8 @@ suspend fun fetchRoute(fromLat: Double, fromLon: Double, toLat: Double, toLon: D
       val c = coords.getJSONArray(i)
       doubleArrayOf(c.getDouble(0), c.getDouble(1))
     }
-  val legSteps = route.getJSONArray("legs").getJSONObject(0).getJSONArray("steps")
+  val leg = route.getJSONArray("legs").getJSONObject(0)
+  val legSteps = leg.getJSONArray("steps")
   val steps =
     (0 until legSteps.length()).map { i ->
       val step = legSteps.getJSONObject(i)
@@ -161,7 +169,34 @@ suspend fun fetchRoute(fromLat: Double, fromLon: Double, toLat: Double, toLon: D
         name = step.optString("name"),
         exit = maneuver.optInt("exit", 0),
         distance = step.optDouble("distance", 0.0),
+        lanes = lanesOf(step),
       )
     }
-  return Route(points, route.getDouble("distance"), route.getDouble("duration"), steps)
+  val speeds = leg.optJSONObject("annotation")?.optJSONArray("maxspeed")
+  val maxSpeedMph =
+    if (speeds == null) emptyList()
+    else
+      (0 until speeds.length()).map { i ->
+        val speed = speeds.optJSONObject(i) ?: return@map null
+        if (!speed.has("speed")) return@map null
+        val value = speed.getDouble("speed")
+        // signs in the US show steps of 5 mph
+        if (speed.optString("unit") == "mph") value.roundToInt()
+        else ((value * 0.621371) / 5).roundToInt() * 5
+      }
+  return Route(points, route.getDouble("distance"), route.getDouble("duration"), steps, maxSpeedMph)
+}
+
+// the lanes at the turn itself, where the step's first intersection is
+private fun lanesOf(step: JSONObject): List<Lane> {
+  val lanes =
+    step.optJSONArray("intersections")?.optJSONObject(0)?.optJSONArray("lanes") ?: return emptyList()
+  return (0 until lanes.length()).map { i ->
+    val lane = lanes.getJSONObject(i)
+    val indications = lane.optJSONArray("indications")
+    Lane(
+      indications = (0 until (indications?.length() ?: 0)).map { indications!!.getString(it) },
+      valid = lane.optBoolean("valid", false),
+    )
+  }
 }

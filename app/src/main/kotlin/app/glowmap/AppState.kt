@@ -10,10 +10,13 @@ import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -32,6 +35,36 @@ data class Guidance(
 )
 
 enum class ThemeChoice { Auto, Day, Dusk, Night }
+
+enum class Favorite(val label: String) { Home("Home"), Work("Work") }
+
+/** One state for the phone screen and the car screen. */
+object Glow {
+  private var instance: AppState? = null
+  private var notifying = false
+
+  // the car screen has no Compose UI to pass state changes on, so they are sent here
+  private fun watchStateChanges() {
+    val handler = android.os.Handler(Looper.getMainLooper())
+    Snapshot.registerGlobalWriteObserver {
+      if (!notifying) {
+        notifying = true
+        handler.post {
+          notifying = false
+          Snapshot.sendApplyNotifications()
+        }
+      }
+    }
+  }
+
+  fun state(context: Context): AppState =
+    instance
+      ?: AppState(context.applicationContext, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        .also {
+          instance = it
+          watchStateChanges()
+        }
+}
 
 /** Everything the screen shows, and the work behind it: location, search, routes and turns. */
 class AppState(private val context: Context, private val scope: CoroutineScope) {
@@ -88,6 +121,15 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   var message by mutableStateOf<String?>(null)
 
+  /** The speed limit where the car is, in mph, when the route knows it. */
+  var speedLimit by mutableStateOf<Int?>(null)
+    private set
+
+  private val prefs = context.getSharedPreferences("glow", Context.MODE_PRIVATE)
+
+  var favorites by mutableStateOf(loadFavorites())
+    private set
+
   /** Whether the map keeps the car in view. Moving the map by hand turns this off. */
   var following by mutableStateOf(true)
 
@@ -97,6 +139,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private var lastReroute = 0L
   private val spoken = mutableSetOf<String>()
   private var themeJob: Job? = null
+  private var locationStarted = false
   private var searchJob: Job? = null
   private var tts: TextToSpeech? = null
   private var ttsReady = false
@@ -123,11 +166,13 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   @SuppressLint("MissingPermission")
   fun startLocation() {
     val manager = locationManager ?: return
+    if (locationStarted) return
     val providers =
       listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter {
         runCatching { manager.isProviderEnabled(it) }.getOrDefault(false)
       }
     if (providers.isEmpty()) message = "Location is off. Turn it on in your phone's settings."
+    else locationStarted = true
     providers.forEach { provider ->
         runCatching { manager.getLastKnownLocation(provider) }.getOrNull()?.let {
           if (location == null) onLocation(it)
@@ -274,6 +319,63 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     offRouteCount = 0
   }
 
+  /** Finds the route to [place] and starts guiding right away, as the car's buttons do. */
+  fun navigateTo(place: Place) {
+    val here = location
+    if (here == null) {
+      message = "Waiting for your location"
+      return
+    }
+    results = emptyList()
+    destination = place
+    scope.launch {
+      try {
+        useRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
+        start()
+      } catch (e: Exception) {
+        message = "No route found: ${e.message}"
+        destination = null
+      }
+    }
+  }
+
+  private fun loadFavorites(): Map<Favorite, Place> =
+    Favorite.entries
+      .mapNotNull { kind ->
+        val key = kind.name.lowercase()
+        val name = prefs.getString("${key}_name", null) ?: return@mapNotNull null
+        kind to
+          Place(
+            name,
+            prefs.getString("${key}_detail", "").orEmpty(),
+            prefs.getFloat("${key}_lat", 0F).toDouble(),
+            prefs.getFloat("${key}_lon", 0F).toDouble(),
+          )
+      }
+      .toMap()
+
+  fun saveFavorite(kind: Favorite, place: Place) {
+    val key = kind.name.lowercase()
+    prefs
+      .edit()
+      .putString("${key}_name", place.name)
+      .putString("${key}_detail", place.detail)
+      .putFloat("${key}_lat", place.lat.toFloat())
+      .putFloat("${key}_lon", place.lon.toFloat())
+      .apply()
+    favorites = loadFavorites()
+    message = "Saved as ${kind.label}"
+  }
+
+  fun goFavorite(kind: Favorite) {
+    val place = favorites[kind]
+    if (place == null) {
+      message = "Search for your ${kind.label.lowercase()}, then tap Save as ${kind.label}"
+      return
+    }
+    preview(place)
+  }
+
   fun start() {
     val here = location ?: return
     navigating = true
@@ -286,6 +388,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   fun stop() {
     navigating = false
     guidance = null
+    speedLimit = null
     route = null
     routeLine = null
     track = null
@@ -298,6 +401,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val route = route ?: return
     val position = track.locate(here.longitude, here.latitude, lastSegment)
     lastSegment = position.segment
+    speedLimit = route.maxSpeedMph.getOrNull(position.segment)
     if (!here.hasSpeed() || here.speed < 2F) heading = track.bearingAt(position.segment)
     routeLine = track.remainingPoints(position, here.longitude, here.latitude)
 

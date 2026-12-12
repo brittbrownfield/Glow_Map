@@ -38,13 +38,13 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Point
 
-private fun lineJson(points: List<DoubleArray>): String {
+internal fun lineJson(points: List<DoubleArray>): String {
   if (points.size < 2) return """{"type":"FeatureCollection","features":[]}"""
   val coords = points.joinToString(",") { "[${it[0]},${it[1]}]" }
   return """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
 }
 
-private fun pointJson(place: Place?): String =
+internal fun pointJson(place: Place?): String =
   if (place == null) """{"type":"FeatureCollection","features":[]}"""
   else """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[${place.lon},${place.lat}]}}"""
 

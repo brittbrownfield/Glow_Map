@@ -13,3 +13,8 @@ A navigation app with a glowing day, dusk and night map style, built on MapLibre
 
 Download `glow-map.apk` from the latest release:
 https://github.com/brittbrownfield/Glow_Map/releases/download/glow-map-latest/glow-map.apk
+
+## Android Auto
+
+The app shows in Android Auto as a navigation app. Because it isn't from the Play Store, turn on
+**Unknown sources** in Android Auto's developer settings first.

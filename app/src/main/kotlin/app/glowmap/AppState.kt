@@ -212,6 +212,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     if (new.hasBearing() && new.hasSpeed() && new.speed > 2F) heading = new.bearing.toDouble()
     if (firstFix) updateTheme()
     if (navigating) guide(new)
+    checkSpeedLimit(new)
   }
 
   /** Searches as the text changes, once typing pauses. */
@@ -228,6 +229,24 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     searchJob = scope.launch {
       delay(350)
       runSearch(text.trim(), quiet = true)
+    }
+  }
+
+  private var limitCheckedAt: Location? = null
+  private var limitCheckedTime = 0L
+  private var limitJob: Job? = null
+
+  // asks again after 150 m or 20 seconds of driving, one question at a time
+  private fun checkSpeedLimit(here: Location) {
+    if (!here.hasSpeed() || here.speed < 2F) return
+    if (limitJob?.isActive == true) return
+    val last = limitCheckedAt
+    val now = System.currentTimeMillis()
+    if (last != null && here.distanceTo(last) < 150F && now - limitCheckedTime < 20_000) return
+    limitCheckedAt = here
+    limitCheckedTime = now
+    limitJob = scope.launch {
+      speedLimit = runCatching { fetchSpeedLimit(here.latitude, here.longitude) }.getOrNull()
     }
   }
 
@@ -401,7 +420,6 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val route = route ?: return
     val position = track.locate(here.longitude, here.latitude, lastSegment)
     lastSegment = position.segment
-    speedLimit = route.maxSpeedMph.getOrNull(position.segment)
     if (!here.hasSpeed() || here.speed < 2F) heading = track.bearingAt(position.segment)
     routeLine = track.remainingPoints(position, here.longitude, here.latitude)
 

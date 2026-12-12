@@ -35,8 +35,6 @@ data class Route(
   val distance: Double,
   val duration: Double,
   val steps: List<Step>,
-  /** The speed limit in mph of each piece between two points, null where it's unknown. */
-  val maxSpeedMph: List<Int?> = emptyList(),
 )
 
 private const val USER_AGENT = "GlowMap/1.0 (personal navigation app)"
@@ -148,7 +146,7 @@ suspend fun fetchRoute(fromLat: Double, fromLon: Double, toLat: Double, toLon: D
   val json =
     getJson(
       "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat" +
-        "?overview=full&geometries=geojson&steps=true&annotations=maxspeed"
+        "?overview=full&geometries=geojson&steps=true"
     )
   val route = json.getJSONArray("routes").getJSONObject(0)
   val coords = route.getJSONObject("geometry").getJSONArray("coordinates")
@@ -172,19 +170,7 @@ suspend fun fetchRoute(fromLat: Double, fromLon: Double, toLat: Double, toLon: D
         lanes = lanesOf(step),
       )
     }
-  val speeds = leg.optJSONObject("annotation")?.optJSONArray("maxspeed")
-  val maxSpeedMph =
-    if (speeds == null) emptyList()
-    else
-      (0 until speeds.length()).map { i ->
-        val speed = speeds.optJSONObject(i) ?: return@map null
-        if (!speed.has("speed")) return@map null
-        val value = speed.getDouble("speed")
-        // signs in the US show steps of 5 mph
-        if (speed.optString("unit") == "mph") value.roundToInt()
-        else ((value * 0.621371) / 5).roundToInt() * 5
-      }
-  return Route(points, route.getDouble("distance"), route.getDouble("duration"), steps, maxSpeedMph)
+  return Route(points, route.getDouble("distance"), route.getDouble("duration"), steps)
 }
 
 // the lanes at the turn itself, where the step's first intersection is
@@ -199,4 +185,37 @@ private fun lanesOf(step: JSONObject): List<Lane> {
       valid = lane.optBoolean("valid", false),
     )
   }
+}
+
+/**
+ * The speed limit in mph of the road nearest to the car, from OpenStreetMap through the Overpass
+ * API. Null when no road nearby has one.
+ */
+suspend fun fetchSpeedLimit(lat: Double, lon: Double): Int? {
+  val query = "[out:json][timeout:10];way(around:25,$lat,$lon)[highway][maxspeed];out tags geom;"
+  val json = getJson("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
+  val ways = json.getJSONArray("elements")
+  val here = doubleArrayOf(lon, lat)
+  var best: Int? = null
+  var bestDistance = Double.MAX_VALUE
+  for (i in 0 until ways.length()) {
+    val way = ways.getJSONObject(i)
+    val limit = parseMaxSpeed(way.optJSONObject("tags")?.optString("maxspeed").orEmpty()) ?: continue
+    val geometry = way.optJSONArray("geometry") ?: continue
+    for (j in 0 until geometry.length()) {
+      val node = geometry.getJSONObject(j)
+      val d = distance(here, doubleArrayOf(node.getDouble("lon"), node.getDouble("lat")))
+      if (d < bestDistance) {
+        bestDistance = d
+        best = limit
+      }
+    }
+  }
+  return best
+}
+
+// "40 mph", or a plain number in km/h
+private fun parseMaxSpeed(value: String): Int? {
+  val number = Regex("\\d+").find(value)?.value?.toIntOrNull() ?: return null
+  return if (value.contains("mph")) number else ((number * 0.621371) / 5).roundToInt() * 5
 }

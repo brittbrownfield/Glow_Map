@@ -1,0 +1,84 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="node_modules/maplibre-gl/dist/maplibre-gl.css">
+<style>
+html,body{margin:0;height:100%;background:#05060d;font-family:system-ui,sans-serif}
+#frame{position:absolute;inset:0;overflow:hidden}
+#map{position:absolute;inset:0}
+.pill{position:absolute;top:22px;left:22px;padding:8px 14px;border-radius:12px;font:600 22px system-ui;color:#fff;background:rgba(14,16,30,.55);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.22)}
+.n{position:absolute;left:22px;bottom:22px;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font:800 20px system-ui;color:#fff;background:#0b0c14;border:2px solid rgba(255,255,255,.85)}
+#car{position:absolute;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:#0b0c14;border:3px solid #fff;display:grid;place-items:center;box-shadow:0 0 22px var(--route)}
+#car svg{width:28px;height:28px}
+.vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 50% 60%,transparent 55%,rgba(0,0,0,var(--vig)))}
+</style></head><body>
+<div id="frame"><div id="map"></div><div class="vig"></div>
+<div class="pill">1.81 mi</div><div class="n">N</div>
+<div id="car"><svg viewBox="0 0 24 24"><path d="M12 3 20 20 12 15.5 4 20z" fill="#fff"/></svg></div></div>
+<script src="node_modules/maplibre-gl/dist/maplibre-gl.js"></script>
+<script>
+{
+const theme = new URLSearchParams(location.search).get('t') || 'night';
+const T = {
+  day:   {bg:'#e9ecdf',land:'#dfe6cf',park:'#8fcf6a',water:'#3cc6e4',waterEdge:'#bff3ff',sand:'#f1e2b8',road:'#ffffff',roadMinor:'#f4f4f0',bld:'#e7e9ee',bldTop:'#f6f7fa',bldH:1,route:'#ff2fb4',glow:.45,lights:0,coast:0,sky:'#9fd6ff',vig:.18},
+  dusk:  {bg:'#3a2c3a',land:'#4a3a42',park:'#4c5a3c',water:'#3f4e8a',waterEdge:'#ffb36b',sand:'#7a5a4a',road:'#e9a066',roadMinor:'#7d5a52',bld:'#5b4552',bldTop:'#7a5b62',bldH:1,route:'#ff3fc0',glow:.7,lights:.8,coast:.75,sky:'#f39a6a',vig:.35},
+  night: {bg:'#0a0d1c',land:'#0e1226',park:'#101a22',water:'#120f3d',waterEdge:'#c54bff',sand:'#1b1630',road:'#2b3150',roadMinor:'#1c2138',bld:'#151a33',bldTop:'#25305a',bldH:1,route:'#ff3fd0',glow:1,lights:1,coast:1,sky:'#1a1040',vig:.55},
+}[theme];
+document.documentElement.style.setProperty('--route', T.route);
+document.documentElement.style.setProperty('--vig', T.vig);
+
+const src = 'openmaptiles';
+const roads = ['motorway','trunk','primary','secondary','tertiary'];
+const layers = [
+  {id:'bg',type:'background',paint:{'background-color':T.land}},
+  {id:'park',type:'fill',source:src,'source-layer':'park',paint:{'fill-color':T.park}},
+  {id:'landcover',type:'fill',source:src,'source-layer':'landcover',filter:['in','class','grass','wood','farmland'],paint:{'fill-color':T.park,'fill-opacity':.8}},
+  {id:'sand',type:'fill',source:src,'source-layer':'landcover',filter:['==','subclass','beach'],paint:{'fill-color':T.sand}},
+  {id:'landuse',type:'fill',source:src,'source-layer':'landuse',filter:['in','class','residential','commercial'],paint:{'fill-color':T.bg,'fill-opacity':.5}},
+  // the coast glows at dusk and at night
+  {id:'coast-glow',type:'line',source:src,'source-layer':'water',paint:{'line-color':T.waterEdge,'line-width':26,'line-blur':22,'line-opacity':T.coast}},
+  {id:'water',type:'fill',source:src,'source-layer':'water',paint:{'fill-color':T.water}},
+  {id:'coast-line',type:'line',source:src,'source-layer':'water',paint:{'line-color':T.waterEdge,'line-width':2.5,'line-blur':1,'line-opacity':Math.max(T.coast,.5)}},
+  {id:'minor',type:'line',source:src,'source-layer':'transportation',filter:['in','class','minor','service'],paint:{'line-color':T.roadMinor,'line-width':['interpolate',['linear'],['zoom'],14,1.5,17,7]}},
+  {id:'major',type:'line',source:src,'source-layer':'transportation',filter:['in','class',...roads],paint:{'line-color':T.road,'line-width':['interpolate',['linear'],['zoom'],14,3,17,14]}},
+  // warm street lights: round dots spaced along the roads
+  {id:'lights-glow',type:'line',source:src,'source-layer':'transportation',filter:['in','class',...roads,'minor'],layout:{'line-cap':'round'},paint:{'line-color':'#ffb347','line-width':9,'line-blur':7,'line-dasharray':[0,3.2],'line-opacity':T.lights*.7}},
+  {id:'lights',type:'line',source:src,'source-layer':'transportation',filter:['in','class',...roads,'minor'],layout:{'line-cap':'round'},paint:{'line-color':'#ffe2a6','line-width':3,'line-dasharray':[0,7.5],'line-opacity':T.lights}},
+  {id:'bld',type:'fill-extrusion',source:src,'source-layer':'building',paint:{
+    'fill-extrusion-color':['interpolate',['linear'],['coalesce',['get','render_height'],8],0,T.bld,60,T.bldTop],
+    'fill-extrusion-height':['coalesce',['get','render_height'],8],
+    'fill-extrusion-base':['coalesce',['get','render_min_height'],0],
+    'fill-extrusion-opacity':.92}},
+];
+const map = new maplibregl.Map({
+  container:'map', interactive:false, attributionControl:false, preserveDrawingBuffer:true,
+  style:{version:8,sources:{[src]:{type:'vector',url:'https://tiles.openfreemap.org/planet'}},layers,
+    sky:{'sky-color':T.sky,'horizon-color':T.sky,'fog-color':T.bg,'sky-horizon-blend':.6,'horizon-fog-blend':.6,'fog-ground-blend':.4}},
+  center:[-80.1222,25.8205], zoom:16.3, pitch:60, bearing:8, maxPitch:75,
+});
+
+// the route follows Collins Avenue north, from the road data itself
+map.on('idle', function once(){
+  map.off('idle', once);
+  const feats = map.querySourceFeatures(src,{sourceLayer:'transportation_name',filter:['==','name','Collins Avenue']});
+  let pts = [];
+  feats.forEach(f => { const g=f.geometry; (g.type==='LineString'?[g.coordinates]:g.coordinates).forEach(l=>pts.push(...l)); });
+  pts = pts.filter(p=>p[1]>25.812&&p[1]<25.845).sort((a,b)=>a[1]-b[1]);
+  // both directions of the avenue merge into one line: average the points in bands of latitude
+  const bins = new Map();
+  pts.forEach(p=>{ const k=Math.round(p[1]/0.0007); const b=bins.get(k)||[0,0,0]; b[0]+=p[0]; b[1]+=p[1]; b[2]++; bins.set(k,b); });
+  const line = [...bins.keys()].sort((a,b)=>a-b).map(k=>{ const b=bins.get(k); return [b[0]/b[2], b[1]/b[2]]; });
+  const start = line[0], turn = line[line.length-1];
+  map.addSource('route',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:line}}});
+  map.addSource('turn',{type:'geojson',data:{type:'Point',coordinates:turn}});
+  const g = T.glow;
+  map.addLayer({id:'route-halo',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':T.route,'line-width':56,'line-blur':40,'line-opacity':.35+.45*g}});
+  map.addLayer({id:'route-edge',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ffffff','line-width':24,'line-opacity':.35+.4*(1-g)}});
+  map.addLayer({id:'route',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':T.route,'line-width':18}});
+  map.addLayer({id:'route-core',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ffd0f2','line-width':5,'line-opacity':.8}});
+  map.addLayer({id:'turn-halo',type:'circle',source:'turn',paint:{'circle-radius':18,'circle-color':T.route,'circle-blur':1,'circle-opacity':.8}});
+  map.addLayer({id:'turn',type:'circle',source:'turn',paint:{'circle-radius':7,'circle-color':'#fff','circle-stroke-color':T.route,'circle-stroke-width':4}});
+  map.jumpTo({center:start, bearing:4, padding:{top:innerHeight*0.62,bottom:0,left:0,right:0}});
+  map.once('idle',()=>{ const p=map.project(start); const car=document.getElementById('car'); car.style.left=p.x+'px'; car.style.top=p.y+'px'; window.READY=true; });
+});
+}
+</script></body></html>

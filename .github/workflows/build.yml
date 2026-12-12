@@ -1,0 +1,74 @@
+name: Build Glow Map
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: glow-map-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Check password secret
+        env:
+          GLOW_KEY_PASSWORD: ${{ secrets.GLOW_KEY_PASSWORD }}
+        run: |
+          if [ ${#GLOW_KEY_PASSWORD} -lt 8 ]; then
+            echo "::error::Add a GLOW_KEY_PASSWORD secret (8+ characters) in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+      - name: Create signing key on first build
+        if: hashFiles('glow-signing/glow-map.keystore') == ''
+        env:
+          GLOW_KEY_PASSWORD: ${{ secrets.GLOW_KEY_PASSWORD }}
+        run: |
+          mkdir -p glow-signing
+          keytool -genkeypair -storetype PKCS12 -keystore glow-signing/glow-map.keystore -alias glow \
+            -keyalg RSA -keysize 4096 -validity 36500 \
+            -storepass "$GLOW_KEY_PASSWORD" -keypass "$GLOW_KEY_PASSWORD" -dname "CN=Glow Map"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add glow-signing/glow-map.keystore
+          git commit -m "Add the Glow Map signing key"
+          git push
+      - name: Build signed APK
+        env:
+          GLOW_KEY_PASSWORD: ${{ secrets.GLOW_KEY_PASSWORD }}
+        run: |
+          set -o pipefail
+          gradle :app:assembleRelease \
+            -Pglow.versionCode=$GITHUB_RUN_NUMBER \
+            -Pglow.versionName="glow-${GITHUB_RUN_NUMBER}" \
+            -Pandroid.injected.signing.store.file="$PWD/glow-signing/glow-map.keystore" \
+            -Pandroid.injected.signing.store.password="$GLOW_KEY_PASSWORD" \
+            -Pandroid.injected.signing.key.alias=glow \
+            -Pandroid.injected.signing.key.password="$GLOW_KEY_PASSWORD" 2>&1 | tee build.log || {
+            grep -E '^e: |error:' build.log | head -n 25 | sed 's/^/::error::/'
+            exit 1
+          }
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$(ls app/build/outputs/apk/release/*.apk | head -n 1)" glow-map.apk
+          gh release delete glow-map-latest --yes --cleanup-tag || true
+          gh release create glow-map-latest glow-map.apk \
+            --title "Glow Map build ${GITHUB_RUN_NUMBER}" \
+            --notes "Built from commit ${GITHUB_SHA::7}." \
+            --latest

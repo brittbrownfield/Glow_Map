@@ -1,0 +1,197 @@
+package app.glowmap
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.roundToInt
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.sources.GeoJsonSource
+
+private fun lineJson(points: List<DoubleArray>): String {
+  if (points.size < 2) return """{"type":"FeatureCollection","features":[]}"""
+  val coords = points.joinToString(",") { "[${it[0]},${it[1]}]" }
+  return """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
+}
+
+private fun pointJson(place: Place?): String =
+  if (place == null) """{"type":"FeatureCollection","features":[]}"""
+  else """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[${place.lon},${place.lat}]}}"""
+
+/**
+ * The live map: follows the car, draws the route and switches its look with the theme. The car
+ * itself is drawn on top, where the map puts its position.
+ */
+@Composable
+fun GlowMapLayer(
+  state: AppState,
+  onMap: (MapLibreMap) -> Unit,
+  onBearing: (Double) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val mapView = remember { MapView(context).also { it.onCreate(null) } }
+  var map by remember { mutableStateOf<MapLibreMap?>(null) }
+  var style by remember { mutableStateOf<Style?>(null) }
+  // counts camera moves, so the car redraws where the map moved it
+  var cameraTick by remember { mutableIntStateOf(0) }
+
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_START -> mapView.onStart()
+        Lifecycle.Event.ON_RESUME -> mapView.onResume()
+        Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+        Lifecycle.Event.ON_STOP -> mapView.onStop()
+        else -> Unit
+      }
+    }
+    lifecycle.addObserver(observer)
+    onDispose {
+      lifecycle.removeObserver(observer)
+      mapView.onDestroy()
+    }
+  }
+
+  LaunchedEffect(mapView) {
+    mapView.getMapAsync { m ->
+      m.uiSettings.isCompassEnabled = false
+      m.uiSettings.isLogoEnabled = false
+      m.uiSettings.isAttributionEnabled = true
+      m.addOnCameraMoveStartedListener { reason ->
+        if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) state.following = false
+      }
+      m.addOnCameraMoveListener {
+        cameraTick++
+        onBearing(m.cameraPosition.bearing)
+      }
+      m.addOnCameraIdleListener {
+        cameraTick++
+        onBearing(m.cameraPosition.bearing)
+      }
+      m.cameraPosition = CameraPosition.Builder().target(LatLng(39.5, -98.35)).zoom(3.5).build()
+      map = m
+      onMap(m)
+    }
+  }
+
+  LaunchedEffect(map, state.theme) {
+    val m = map ?: return@LaunchedEffect
+    style = null
+    m.setStyle(Style.Builder().fromJson(glowStyleJson(state.theme))) { style = it }
+  }
+
+  LaunchedEffect(style, state.route, state.routeLine, state.destination) {
+    val s = style ?: return@LaunchedEffect
+    val line = state.routeLine ?: state.route?.points.orEmpty()
+    s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(lineJson(line))
+    s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(state.destination.takeIf { state.route != null }))
+  }
+
+  // a new route shows whole, from above
+  LaunchedEffect(map, state.route, state.navigating) {
+    val m = map ?: return@LaunchedEffect
+    val route = state.route ?: return@LaunchedEffect
+    if (state.navigating || route.points.size < 2) return@LaunchedEffect
+    state.following = false
+    val bounds = LatLngBounds.Builder().includes(route.points.map { LatLng(it[1], it[0]) }).build()
+    val h = mapView.height
+    val w = mapView.width
+    m.easeCamera(
+      CameraUpdateFactory.newLatLngBounds(bounds, w / 8, h / 5, w / 8, h * 2 / 5),
+      1200,
+    )
+  }
+
+  val location = state.location
+  LaunchedEffect(map, location, state.heading, state.following, state.navigating) {
+    val m = map ?: return@LaunchedEffect
+    val here = location ?: return@LaunchedEffect
+    if (!state.following) return@LaunchedEffect
+    val nav = state.navigating
+    val height = mapView.height.toDouble()
+    val position =
+      CameraPosition.Builder()
+        .target(LatLng(here.latitude, here.longitude))
+        .zoom(if (nav) 16.8 else 15.5)
+        .tilt(if (nav) 60.0 else 40.0)
+        .bearing(if (nav) state.heading else m.cameraPosition.bearing)
+        .padding(0.0, height * (if (nav) 0.45 else 0.15), 0.0, 0.0)
+        .build()
+    m.easeCamera(CameraUpdateFactory.newCameraPosition(position), 900)
+  }
+
+  Box(modifier) {
+    AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
+    val m = map
+    if (m != null && location != null) {
+      val point =
+        remember(cameraTick, location) {
+          m.projection.toScreenLocation(LatLng(location.latitude, location.longitude))
+        }
+      val sizePx = with(LocalDensity.current) { 58.dp.toPx() }
+      val rotation = (state.heading - m.cameraPosition.bearing).toFloat()
+      CarMarker(
+        color = Color(android.graphics.Color.parseColor(routeColor(state.theme))),
+        rotation = rotation,
+        modifier =
+          Modifier.offset {
+              IntOffset((point.x - sizePx / 2).roundToInt(), (point.y - sizePx / 2).roundToInt())
+            }
+            .size(58.dp),
+      )
+    }
+  }
+}
+
+/** A white arrow in a dark circle, with a glow in the route's color. */
+@Composable
+fun CarMarker(color: Color, rotation: Float, modifier: Modifier = Modifier) {
+  Canvas(modifier) {
+    val c = Offset(size.width / 2, size.height / 2)
+    val r = size.minDimension / 2
+    drawCircle(color.copy(alpha = 0.35F), radius = r, center = c)
+    drawCircle(Color(0xFF0B0C14), radius = r * 0.72F, center = c)
+    drawCircle(Color.White, radius = r * 0.72F, center = c, style = Stroke(width = r * 0.1F))
+    rotate(rotation, c) {
+      val arrow =
+        Path().apply {
+          moveTo(c.x, c.y - r * 0.42F)
+          lineTo(c.x + r * 0.3F, c.y + r * 0.32F)
+          lineTo(c.x, c.y + r * 0.16F)
+          lineTo(c.x - r * 0.3F, c.y + r * 0.32F)
+          close()
+        }
+      drawPath(arrow, Color.White)
+    }
+  }
+}

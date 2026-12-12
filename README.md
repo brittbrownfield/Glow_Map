@@ -2,4 +2,9 @@
 
 A navigation app with a glowing day, dusk and night map style, built on MapLibre and OpenStreetMap.
 
-`preview/` holds the first style preview: `index.html` draws the map, and the PNG files show each theme.
+- Maps: OpenFreeMap tiles, styled in `app/src/main/kotlin/app/glowmap/GlowStyle.kt`.
+- Search: Photon. Routes: the public OSRM server. Both use OpenStreetMap data.
+- Each push to `main` builds a signed APK and publishes it as the `glow-map-latest` release.
+  The build needs a `GLOW_KEY_PASSWORD` repository secret of 8 or more characters.
+
+`preview/` holds the first style preview.

@@ -1,0 +1,95 @@
+package app.glowmap
+
+/** The three looks of the map. */
+enum class MapTheme { Day, Dusk, Night }
+
+private class Palette(
+  val land: String,
+  val landuse: String,
+  val park: String,
+  val water: String,
+  val waterEdge: String,
+  val sand: String,
+  val road: String,
+  val roadMinor: String,
+  val building: String,
+  val buildingTop: String,
+  val route: String,
+  val glow: Double,
+  val lights: Double,
+  val coast: Double,
+)
+
+private fun palette(theme: MapTheme) =
+  when (theme) {
+    MapTheme.Day ->
+      Palette(
+        land = "#dfe6cf", landuse = "#e9ecdf", park = "#8fcf6a", water = "#3cc6e4",
+        waterEdge = "#bff3ff", sand = "#f1e2b8", road = "#ffffff", roadMinor = "#f4f4f0",
+        building = "#e7e9ee", buildingTop = "#f6f7fa", route = "#ff2fb4",
+        glow = 0.45, lights = 0.0, coast = 0.0,
+      )
+    MapTheme.Dusk ->
+      Palette(
+        land = "#4a3a42", landuse = "#3a2c3a", park = "#4c5a3c", water = "#3f4e8a",
+        waterEdge = "#ffb36b", sand = "#7a5a4a", road = "#e9a066", roadMinor = "#7d5a52",
+        building = "#5b4552", buildingTop = "#7a5b62", route = "#ff3fc0",
+        glow = 0.7, lights = 0.8, coast = 0.75,
+      )
+    MapTheme.Night ->
+      Palette(
+        land = "#0e1226", landuse = "#0a0d1c", park = "#101a22", water = "#120f3d",
+        waterEdge = "#c54bff", sand = "#1b1630", road = "#2b3150", roadMinor = "#1c2138",
+        building = "#151a33", buildingTop = "#25305a", route = "#ff3fd0",
+        glow = 1.0, lights = 1.0, coast = 1.0,
+      )
+  }
+
+fun routeColor(theme: MapTheme): String = palette(theme).route
+
+/**
+ * The map style as MapLibre style JSON. The route and the destination are empty sources here, the
+ * app fills them once a route exists.
+ */
+fun glowStyleJson(theme: MapTheme): String {
+  val p = palette(theme)
+  val major = """"motorway","trunk","primary","secondary","tertiary""""
+  val height = """["coalesce",["get","render_height"],8]"""
+  val emptyLines = """{"type":"FeatureCollection","features":[]}"""
+  val round = """"layout":{"line-cap":"round","line-join":"round"}"""
+  return """
+{
+  "version": 8,
+  "sources": {
+    "omt": {"type": "vector", "url": "https://tiles.openfreemap.org/planet"},
+    "route": {"type": "geojson", "data": $emptyLines},
+    "dest": {"type": "geojson", "data": $emptyLines}
+  },
+  "layers": [
+    {"id":"bg","type":"background","paint":{"background-color":"${p.land}"}},
+    {"id":"park","type":"fill","source":"omt","source-layer":"park","paint":{"fill-color":"${p.park}"}},
+    {"id":"landcover","type":"fill","source":"omt","source-layer":"landcover","filter":["in","class","grass","wood","farmland"],"paint":{"fill-color":"${p.park}","fill-opacity":0.8}},
+    {"id":"sand","type":"fill","source":"omt","source-layer":"landcover","filter":["==","subclass","beach"],"paint":{"fill-color":"${p.sand}"}},
+    {"id":"landuse","type":"fill","source":"omt","source-layer":"landuse","filter":["in","class","residential","commercial"],"paint":{"fill-color":"${p.landuse}","fill-opacity":0.5}},
+    {"id":"coast-glow","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":26,"line-blur":22,"line-opacity":${p.coast}}},
+    {"id":"water","type":"fill","source":"omt","source-layer":"water","paint":{"fill-color":"${p.water}"}},
+    {"id":"coast-line","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":2.5,"line-blur":1,"line-opacity":${maxOf(p.coast, 0.5)}}},
+    {"id":"minor","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","minor","service"],"paint":{"line-color":"${p.roadMinor}","line-width":["interpolate",["linear"],["zoom"],14,1.5,17,7]}},
+    {"id":"major","type":"line","source":"omt","source-layer":"transportation","filter":["in","class",$major],"paint":{"line-color":"${p.road}","line-width":["interpolate",["linear"],["zoom"],10,1.5,14,3,17,14]}},
+    {"id":"lights-glow","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"#ffb347","line-width":9,"line-blur":7,"line-dasharray":[0,3.2],"line-opacity":${p.lights * 0.7}}},
+    {"id":"lights","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"#ffe2a6","line-width":3,"line-dasharray":[0,7.5],"line-opacity":${p.lights}}},
+    {"id":"buildings","type":"fill-extrusion","source":"omt","source-layer":"building","minzoom":13,"paint":{
+      "fill-extrusion-color":["interpolate",["linear"],$height,0,"${p.building}",60,"${p.buildingTop}"],
+      "fill-extrusion-height":$height,
+      "fill-extrusion-base":["coalesce",["get","render_min_height"],0],
+      "fill-extrusion-opacity":0.92}},
+    {"id":"route-halo","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":56,"line-blur":40,"line-opacity":${0.35 + 0.45 * p.glow}}},
+    {"id":"route-edge","type":"line","source":"route",$round,"paint":{"line-color":"#ffffff","line-width":24,"line-opacity":${0.35 + 0.4 * (1 - p.glow)}}},
+    {"id":"route","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":18}},
+    {"id":"route-core","type":"line","source":"route",$round,"paint":{"line-color":"#ffd0f2","line-width":5,"line-opacity":0.8}},
+    {"id":"dest-halo","type":"circle","source":"dest","paint":{"circle-radius":22,"circle-color":"${p.route}","circle-blur":1,"circle-opacity":0.8}},
+    {"id":"dest","type":"circle","source":"dest","paint":{"circle-radius":8,"circle-color":"#ffffff","circle-stroke-color":"${p.route}","circle-stroke-width":4}}
+  ]
+}
+"""
+}

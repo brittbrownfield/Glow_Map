@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="108dp"
+  android:height="108dp"
+  android:viewportWidth="108"
+  android:viewportHeight="108">
+  <!-- a glowing route that bends toward a white arrow -->
+  <path
+    android:pathData="M46,80 C46,64 52,56 60,48 C66,42 68,36 68,30"
+    android:strokeWidth="10"
+    android:strokeColor="#66FF3FD0"
+    android:strokeLineCap="round" />
+  <path
+    android:pathData="M46,80 C46,64 52,56 60,48 C66,42 68,36 68,30"
+    android:strokeWidth="4.5"
+    android:strokeColor="#FF3FD0"
+    android:strokeLineCap="round" />
+  <path android:fillColor="#FFFFFF" android:pathData="M68,22 L74,34 L68,31 L62,34 Z" />
+</vector>

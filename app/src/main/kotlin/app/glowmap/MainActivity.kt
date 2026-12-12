@@ -1,0 +1,377 @@
+package app.glowmap
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.maps.MapLibreMap
+
+private val Glass = Color(0xC40E101E)
+private val GlassEdge = Color.White.copy(alpha = 0.2F)
+private val Pink = Color(0xFFFF3FD0)
+private val Mute = Color(0xFFB9B4CF)
+
+class MainActivity : ComponentActivity() {
+
+  private lateinit var state: AppState
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    MapLibre.getInstance(this)
+    state = AppState(applicationContext, lifecycleScope)
+    setContent {
+      MaterialTheme(colorScheme = darkColorScheme(primary = Pink)) { GlowApp(state) }
+    }
+  }
+
+  override fun onDestroy() {
+    state.close()
+    super.onDestroy()
+  }
+}
+
+private fun Modifier.glass(shape: RoundedCornerShape = RoundedCornerShape(22.dp)) =
+  clip(shape).background(Glass).border(1.dp, GlassEdge, shape)
+
+@Composable
+fun GlowApp(state: AppState) {
+  val context = LocalView.current.context
+  var map by remember { mutableStateOf<MapLibreMap?>(null) }
+  var bearing by remember { mutableDoubleStateOf(0.0) }
+
+  val permissions =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+      if (granted.values.any { it }) state.startLocation()
+      else state.message = "Glow Map needs your location to guide you"
+    }
+  LaunchedEffect(Unit) {
+    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    if (fine == PackageManager.PERMISSION_GRANTED) state.startLocation()
+    else
+      permissions.launch(
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+      )
+  }
+
+  val view = LocalView.current
+  DisposableEffect(state.navigating) {
+    view.keepScreenOn = state.navigating
+    onDispose { view.keepScreenOn = false }
+  }
+
+  LaunchedEffect(state.message) {
+    if (state.message != null) {
+      delay(4000)
+      state.message = null
+    }
+  }
+
+  Box(Modifier.fillMaxSize().background(Color(0xFF05060D))) {
+    GlowMapLayer(state, onMap = { map = it }, onBearing = { bearing = it }, modifier = Modifier.fillMaxSize())
+    // a soft dark edge, like the concept art
+    Box(
+      Modifier.fillMaxSize().drawBehind {
+        drawRect(
+          Brush.radialGradient(
+            listOf(Color.Transparent, Color.Black.copy(alpha = 0.4F)),
+            center = Offset(size.width / 2, size.height * 0.6F),
+            radius = size.maxDimension * 0.8F,
+          )
+        )
+      }
+    )
+
+    Column(
+      Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      val guidance = state.guidance
+      when {
+        state.navigating && guidance != null -> TurnCard(guidance)
+        state.route == null && state.destination == null -> SearchPanel(state)
+        else -> Unit
+      }
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        ThemeChip(state.themeChoice, state.theme) {
+          state.chooseTheme(ThemeChoice.entries[(state.themeChoice.ordinal + 1) % ThemeChoice.entries.size])
+        }
+      }
+    }
+
+    Column(
+      Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Compass(bearing) { map?.easeCamera(CameraUpdateFactory.bearingTo(0.0), 600) }
+        Spacer(Modifier.weight(1F))
+        if (!state.following && state.location != null) {
+          GlassButton("Recenter") { state.following = true }
+        }
+      }
+      state.message?.let { Text(it, color = Color.White, modifier = Modifier.glass().padding(14.dp)) }
+      val guidance = state.guidance
+      when {
+        state.navigating && guidance != null -> TripBar(guidance, onEnd = state::stop)
+        state.destination != null && !state.navigating ->
+          PreviewCard(state, onStart = state::start, onCancel = state::stop)
+        else -> Unit
+      }
+    }
+  }
+}
+
+@Composable
+private fun SearchPanel(state: AppState) {
+  val focus = LocalFocusManager.current
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    TextField(
+      value = state.query,
+      onValueChange = { state.query = it },
+      modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)),
+      placeholder = { Text("Where to?", color = Mute) },
+      singleLine = true,
+      trailingIcon = {
+        when {
+          state.searching -> CircularProgressIndicator(Modifier.size(22.dp), color = Pink, strokeWidth = 2.dp)
+          state.query.isNotEmpty() ->
+            Text("✕", color = Mute, fontSize = 18.sp, modifier = Modifier.clickable { state.clearSearch() }.padding(12.dp))
+          else -> Unit
+        }
+      },
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+      keyboardActions = KeyboardActions(onSearch = {
+        state.search()
+        focus.clearFocus()
+      }),
+      colors =
+        TextFieldDefaults.colors(
+          focusedContainerColor = Color.Transparent,
+          unfocusedContainerColor = Color.Transparent,
+          focusedIndicatorColor = Color.Transparent,
+          unfocusedIndicatorColor = Color.Transparent,
+          focusedTextColor = Color.White,
+          unfocusedTextColor = Color.White,
+          cursorColor = Pink,
+        ),
+    )
+    if (state.results.isNotEmpty()) {
+      LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).glass()) {
+        items(state.results) { place ->
+          val here = state.location
+          Row(
+            Modifier.fillMaxWidth().clickable {
+                focus.clearFocus()
+                state.preview(place)
+              }
+              .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(Modifier.weight(1F)) {
+              Text(place.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              if (place.detail.isNotBlank()) {
+                Text(place.detail, color = Mute, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+            if (here != null) {
+              Text(
+                formatDistance(distance(doubleArrayOf(here.longitude, here.latitude), doubleArrayOf(place.lon, place.lat))),
+                color = Mute,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 12.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TurnCard(guidance: Guidance) {
+  Row(
+    Modifier.fillMaxWidth().glass().padding(16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    TurnArrow(turnAngle(guidance.step), Modifier.size(56.dp))
+    Spacer(Modifier.width(16.dp))
+    Column {
+      Text(formatDistance(guidance.toStep), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+      Text(instruction(guidance.step), color = Color.White.copy(alpha = 0.85F), fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
+@Composable
+private fun TripBar(guidance: Guidance, onEnd: () -> Unit) {
+  val arrival = LocalTime.now().plusSeconds(guidance.remainingSeconds.toLong())
+  Row(
+    Modifier.fillMaxWidth().glass().padding(horizontal = 20.dp, vertical = 14.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1F)) {
+      Text(formatDuration(guidance.remainingSeconds), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+      Text(
+        "${arrival.format(DateTimeFormatter.ofPattern("h:mm a"))} · ${formatDistance(guidance.remaining)}",
+        color = Mute,
+        fontSize = 15.sp,
+      )
+    }
+    GlassButton("End", color = Color(0xFFFF4D6D), onClick = onEnd)
+  }
+}
+
+@Composable
+private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Unit) {
+  val place = state.destination ?: return
+  val route = state.route
+  Column(Modifier.fillMaxWidth().glass().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(place.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+      if (route == null) "Finding the route…" else "${formatDuration(route.duration)} · ${formatDistance(route.distance)}",
+      color = Mute,
+      fontSize = 15.sp,
+    )
+    Spacer(Modifier.size(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      GlassButton("Cancel", onClick = onCancel)
+      if (route != null) {
+        Box(
+          Modifier.clip(RoundedCornerShape(24.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFFFF6FE0), Pink)))
+            .clickable(onClick = onStart)
+            .padding(horizontal = 34.dp, vertical = 12.dp)
+        ) {
+          Text("Start", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun GlassButton(text: String, color: Color = Color.White, onClick: () -> Unit) {
+  Box(Modifier.glass(RoundedCornerShape(24.dp)).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp)) {
+    Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+  }
+}
+
+@Composable
+private fun ThemeChip(choice: ThemeChoice, theme: MapTheme, onClick: () -> Unit) {
+  val label =
+    when (choice) {
+      ThemeChoice.Auto -> "Auto · ${theme.name}"
+      else -> choice.name
+    }
+  Box(Modifier.glass(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp)) {
+    Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+  }
+}
+
+@Composable
+private fun Compass(bearing: Double, onClick: () -> Unit) {
+  Box(
+    Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF0B0C14))
+      .border(2.dp, Color.White.copy(alpha = 0.85F), CircleShape).clickable(onClick = onClick),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text("N", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, modifier = Modifier.rotate(-bearing.toFloat()))
+  }
+}
+
+/** An arrow that leaves straight up and bends by [angle] degrees, negative to the left. */
+@Composable
+private fun TurnArrow(angle: Float, modifier: Modifier = Modifier) {
+  Canvas(modifier) {
+    val w = size.width
+    val h = size.height
+    val bend = Offset(w / 2, h * 0.55F)
+    val stroke = Stroke(width = w * 0.12F, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawLine(Pink.copy(alpha = 0.35F), Offset(w / 2, h * 0.95F), bend, strokeWidth = w * 0.26F, cap = StrokeCap.Round)
+    drawLine(Color.White, Offset(w / 2, h * 0.95F), bend, strokeWidth = stroke.width, cap = StrokeCap.Round)
+    rotate(angle, bend) {
+      val tip = Offset(bend.x, h * 0.12F)
+      drawLine(Color.White, bend, Offset(tip.x, tip.y + h * 0.12F), strokeWidth = stroke.width, cap = StrokeCap.Round)
+      val head =
+        Path().apply {
+          moveTo(tip.x, tip.y)
+          lineTo(tip.x + w * 0.2F, tip.y + h * 0.24F)
+          lineTo(tip.x - w * 0.2F, tip.y + h * 0.24F)
+          close()
+        }
+      drawPath(head, Color.White)
+    }
+  }
+}

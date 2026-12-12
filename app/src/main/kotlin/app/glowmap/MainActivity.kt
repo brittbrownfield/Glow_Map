@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +53,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,6 +72,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -175,6 +179,10 @@ fun GlowApp(state: AppState) {
     ) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Compass(bearing) { map?.easeCamera(CameraUpdateFactory.bearingTo(0.0), 600) }
+        state.speedMph?.let {
+          Spacer(Modifier.width(12.dp))
+          Speedometer(it)
+        }
         Spacer(Modifier.weight(1F))
         if (!state.following && state.location != null) {
           GlassButton("Recenter") { state.following = true }
@@ -198,7 +206,7 @@ private fun SearchPanel(state: AppState) {
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     TextField(
       value = state.query,
-      onValueChange = { state.query = it },
+      onValueChange = { state.onQueryChange(it) },
       modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)),
       placeholder = { Text("Where to?", color = Mute) },
       singleLine = true,
@@ -226,6 +234,26 @@ private fun SearchPanel(state: AppState) {
           cursorColor = Pink,
         ),
     )
+    Row(
+      Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Category.entries.forEach { kind ->
+        val selected = state.category == kind
+        Box(
+          Modifier.clip(RoundedCornerShape(18.dp))
+            .background(if (selected) Pink else Glass)
+            .border(1.dp, if (selected) Pink else GlassEdge, RoundedCornerShape(18.dp))
+            .clickable {
+              focus.clearFocus()
+              if (selected) state.clearSearch() else state.searchNearby(kind)
+            }
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+        ) {
+          Text(kind.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+      }
+    }
     if (state.results.isNotEmpty()) {
       LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).glass()) {
         items(state.results) { place ->
@@ -340,14 +368,57 @@ private fun ThemeChip(choice: ThemeChoice, theme: MapTheme, onClick: () -> Unit)
   }
 }
 
+/** A needle that points north, with an upright N at its tip. */
 @Composable
 private fun Compass(bearing: Double, onClick: () -> Unit) {
   Box(
-    Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF0B0C14))
+    Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF0B0C14))
       .border(2.dp, Color.White.copy(alpha = 0.85F), CircleShape).clickable(onClick = onClick),
     contentAlignment = Alignment.Center,
   ) {
-    Text("N", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, modifier = Modifier.rotate(-bearing.toFloat()))
+    Canvas(Modifier.size(52.dp)) {
+      val c = Offset(size.width / 2, size.height / 2)
+      val r = size.minDimension / 2
+      rotate(-bearing.toFloat(), c) {
+        val north =
+          Path().apply {
+            moveTo(c.x, c.y - r * 0.5F)
+            lineTo(c.x + r * 0.16F, c.y)
+            lineTo(c.x - r * 0.16F, c.y)
+            close()
+          }
+        val south =
+          Path().apply {
+            moveTo(c.x, c.y + r * 0.5F)
+            lineTo(c.x + r * 0.16F, c.y)
+            lineTo(c.x - r * 0.16F, c.y)
+            close()
+          }
+        drawPath(north, Pink)
+        drawPath(south, Color.White.copy(alpha = 0.6F))
+      }
+    }
+    val angle = Math.toRadians(-bearing)
+    Text(
+      "N",
+      color = Color.White,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 11.sp,
+      modifier = Modifier.offset(x = (sin(angle) * 17).dp, y = (-cos(angle) * 17).dp),
+    )
+  }
+}
+
+/** The current speed, big and round. */
+@Composable
+private fun Speedometer(mph: Int) {
+  Column(
+    Modifier.size(64.dp).clip(CircleShape).background(Glass).border(2.dp, Pink.copy(alpha = 0.7F), CircleShape),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Text("$mph", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
+    Text("mph", color = Mute, fontSize = 11.sp, lineHeight = 11.sp)
   }
 }
 

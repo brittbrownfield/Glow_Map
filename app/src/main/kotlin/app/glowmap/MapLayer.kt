@@ -1,5 +1,6 @@
 package app.glowmap
 
+import android.graphics.RectF
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
@@ -35,6 +36,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Point
 
 private fun lineJson(points: List<DoubleArray>): String {
   if (points.size < 2) return """{"type":"FeatureCollection","features":[]}"""
@@ -97,6 +99,23 @@ fun GlowMapLayer(
       m.addOnCameraIdleListener {
         cameraTick++
         onBearing(m.cameraPosition.bearing)
+      }
+      // a tap on a place on the map shows the route there
+      m.addOnMapClickListener { tapped ->
+        if (state.navigating) return@addOnMapClickListener false
+        val p = m.projection.toScreenLocation(tapped)
+        val box = RectF(p.x - 28, p.y - 28, p.x + 28, p.y + 28)
+        val feature =
+          m.queryRenderedFeatures(box, "poi-dot", "poi-glow", "poi-label").firstOrNull()
+            ?: return@addOnMapClickListener false
+        val point = feature.geometry() as? Point ?: return@addOnMapClickListener false
+        val name = runCatching { feature.getStringProperty("name") }.getOrNull() ?: "Place"
+        val kind =
+          runCatching { feature.getStringProperty("class") }.getOrNull()?.replace('_', ' ')
+            ?.replaceFirstChar { it.uppercase() }
+            .orEmpty()
+        state.preview(Place(name, kind, point.latitude(), point.longitude()))
+        true
       }
       m.cameraPosition = CameraPosition.Builder().target(LatLng(39.5, -98.35)).zoom(3.5).build()
       map = m

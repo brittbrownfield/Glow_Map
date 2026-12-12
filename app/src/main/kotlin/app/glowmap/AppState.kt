@@ -11,6 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,6 +50,16 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     private set
 
   var query by mutableStateOf("")
+    private set
+
+  /** The kind of place the results are, when a category button found them. */
+  var category by mutableStateOf<Category?>(null)
+    private set
+
+  /** The speed in miles per hour, when the phone knows it. */
+  val speedMph: Int?
+    get() = location?.takeIf { it.hasSpeed() }?.let { (it.speed * 2.23694F).roundToInt() }
+
   var results by mutableStateOf<List<Place>>(emptyList())
     private set
 
@@ -81,6 +93,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private var lastReroute = 0L
   private val spoken = mutableSetOf<String>()
   private var themeJob: Job? = null
+  private var searchJob: Job? = null
   private var tts: TextToSpeech? = null
   private var ttsReady = false
 
@@ -152,14 +165,59 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     if (navigating) guide(new)
   }
 
+  /** Searches as the text changes, once typing pauses. */
+  fun onQueryChange(text: String) {
+    query = text
+    category = null
+    searchJob?.cancel()
+    if (text.trim().length < 3) {
+      results = emptyList()
+      searching = false
+      return
+    }
+    searchJob = scope.launch {
+      delay(350)
+      runSearch(text.trim(), quiet = true)
+    }
+  }
+
   fun search() {
     val text = query.trim()
     if (text.isEmpty()) return
+    searchJob?.cancel()
+    searchJob = scope.launch { runSearch(text, quiet = false) }
+  }
+
+  private suspend fun runSearch(text: String, quiet: Boolean) {
     searching = true
-    scope.launch {
+    try {
+      results = searchPlaces(text, location?.latitude, location?.longitude)
+      if (results.isEmpty() && !quiet) message = "Nothing found for \"$text\""
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (!quiet) message = "Search didn't work: ${e.message}"
+    } finally {
+      searching = false
+    }
+  }
+
+  fun searchNearby(kind: Category) {
+    val here = location
+    if (here == null) {
+      message = "Waiting for your location"
+      return
+    }
+    query = ""
+    category = kind
+    searchJob?.cancel()
+    searchJob = scope.launch {
+      searching = true
       try {
-        results = searchPlaces(text, location?.latitude, location?.longitude)
-        if (results.isEmpty()) message = "Nothing found for \"$text\""
+        results = searchCategory(kind, here.latitude, here.longitude)
+        if (results.isEmpty()) message = "No ${kind.label.lowercase()} found nearby"
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         message = "Search didn't work: ${e.message}"
       } finally {
@@ -169,8 +227,11 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   fun clearSearch() {
+    searchJob?.cancel()
     query = ""
+    category = null
     results = emptyList()
+    searching = false
   }
 
   /** Shows the route to [place] without starting it. */

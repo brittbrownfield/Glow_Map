@@ -4,6 +4,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -48,11 +50,9 @@ private suspend fun getJson(url: String): JSONObject =
     }
   }
 
-/** Places that match the text, the ones near [lat], [lon] first. Uses Photon, built on OpenStreetMap. */
-suspend fun searchPlaces(query: String, lat: Double?, lon: Double?): List<Place> {
-  val q = URLEncoder.encode(query, "UTF-8")
-  val near = if (lat != null && lon != null) "&lat=$lat&lon=$lon" else ""
-  val json = getJson("https://photon.komoot.io/api/?q=$q&limit=8&lang=en$near")
+private const val NEARBY_DEGREES = 0.75
+
+private fun parsePhoton(json: JSONObject, query: String): List<Place> {
   val features = json.getJSONArray("features")
   return (0 until features.length()).map { i ->
     val feature = features.getJSONObject(i)
@@ -69,6 +69,71 @@ suspend fun searchPlaces(query: String, lat: Double?, lon: Double?): List<Place>
         .joinToString(", ")
     Place(name, detail, coords.getDouble(1), coords.getDouble(0))
   }
+}
+
+/**
+ * Places that match the text. Places within about 50 miles come first, nearest first; further ones
+ * follow only after them. Uses Photon, built on OpenStreetMap.
+ */
+suspend fun searchPlaces(query: String, lat: Double?, lon: Double?): List<Place> =
+  coroutineScope {
+    val q = URLEncoder.encode(query, "UTF-8")
+    val base = "https://photon.komoot.io/api/?q=$q&lang=en"
+    if (lat == null || lon == null) return@coroutineScope parsePhoton(getJson("$base&limit=10"), query)
+    val d = NEARBY_DEGREES
+    val nearby = async {
+      runCatching {
+          parsePhoton(getJson("$base&limit=15&bbox=${lon - d},${lat - d},${lon + d},${lat + d}"), query)
+        }
+        .getOrDefault(emptyList())
+    }
+    val wide = async {
+      parsePhoton(getJson("$base&limit=10&lat=$lat&lon=$lon&location_bias_scale=0.1&zoom=9"), query)
+    }
+    val here = doubleArrayOf(lon, lat)
+    fun List<Place>.nearestFirst() = sortedBy { distance(here, doubleArrayOf(it.lon, it.lat)) }
+    val close = nearby.await().nearestFirst()
+    val far = runCatching { wide.await() }.getOrDefault(emptyList()).nearestFirst()
+    (close + far)
+      .distinctBy { "%.4f,%.4f".format(it.lat, it.lon) }
+      .take(12)
+  }
+
+/** Kinds of places to look for around the car. */
+enum class Category(val label: String, val filter: String, val fallbackName: String) {
+  Gas("Gas", "[\"amenity\"=\"fuel\"]", "Gas station"),
+  Food("Food", "[\"amenity\"~\"^(restaurant|fast_food)$\"]", "Restaurant"),
+  Coffee("Coffee", "[\"amenity\"=\"cafe\"]", "Coffee"),
+  Grocery("Grocery", "[\"shop\"~\"^(supermarket|grocery)$\"]", "Grocery store"),
+  Parking("Parking", "[\"amenity\"=\"parking\"]", "Parking"),
+}
+
+private suspend fun overpass(category: Category, lat: Double, lon: Double, radius: Int): List<Place> {
+  val query = "[out:json][timeout:20];nwr${category.filter}(around:$radius,$lat,$lon);out center 80;"
+  val json = getJson("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
+  val elements = json.getJSONArray("elements")
+  return (0 until elements.length()).mapNotNull { i ->
+    val element = elements.getJSONObject(i)
+    val center = element.optJSONObject("center")
+    val pLat = center?.optDouble("lat") ?: element.optDouble("lat")
+    val pLon = center?.optDouble("lon") ?: element.optDouble("lon")
+    if (pLat.isNaN() || pLon.isNaN()) return@mapNotNull null
+    val tags = element.optJSONObject("tags") ?: JSONObject()
+    val name = tags.optString("name").ifBlank { tags.optString("brand") }.ifBlank { category.fallbackName }
+    val street =
+      listOf(tags.optString("addr:housenumber"), tags.optString("addr:street"))
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
+    Place(name, street.ifBlank { tags.optString("addr:city") }, pLat, pLon)
+  }
+}
+
+/** The nearest places of a kind, from OpenStreetMap through the Overpass API. */
+suspend fun searchCategory(category: Category, lat: Double, lon: Double): List<Place> {
+  var places = overpass(category, lat, lon, 8_000)
+  if (places.size < 5) places = overpass(category, lat, lon, 25_000)
+  val here = doubleArrayOf(lon, lat)
+  return places.sortedBy { distance(here, doubleArrayOf(it.lon, it.lat)) }.take(20)
 }
 
 /** A driving route with its turns. Uses the public OSRM server, built on OpenStreetMap. */

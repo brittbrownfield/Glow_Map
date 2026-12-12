@@ -18,6 +18,8 @@ private class Palette(
   val glow: Double,
   val lights: Double,
   val coast: Double,
+  val label: String,
+  val labelHalo: String,
 )
 
 private fun palette(theme: MapTheme) =
@@ -27,21 +29,21 @@ private fun palette(theme: MapTheme) =
         land = "#dfe6cf", landuse = "#e9ecdf", park = "#8fcf6a", water = "#3cc6e4",
         waterEdge = "#bff3ff", sand = "#f1e2b8", road = "#ffffff", roadMinor = "#f4f4f0",
         building = "#e7e9ee", buildingTop = "#f6f7fa", route = "#ff2fb4",
-        glow = 0.45, lights = 0.0, coast = 0.0,
+        glow = 0.45, lights = 0.0, coast = 0.0, label = "#3a2f4a", labelHalo = "#ffffff",
       )
     MapTheme.Dusk ->
       Palette(
         land = "#4a3a42", landuse = "#3a2c3a", park = "#4c5a3c", water = "#3f4e8a",
         waterEdge = "#ffb36b", sand = "#7a5a4a", road = "#e9a066", roadMinor = "#7d5a52",
         building = "#5b4552", buildingTop = "#7a5b62", route = "#ff3fc0",
-        glow = 0.7, lights = 0.8, coast = 0.75,
+        glow = 0.7, lights = 0.8, coast = 0.75, label = "#ffe9d6", labelHalo = "#2a1e28",
       )
     MapTheme.Night ->
       Palette(
         land = "#0e1226", landuse = "#0a0d1c", park = "#101a22", water = "#120f3d",
         waterEdge = "#c54bff", sand = "#1b1630", road = "#2b3150", roadMinor = "#1c2138",
         building = "#151a33", buildingTop = "#25305a", route = "#ff3fd0",
-        glow = 1.0, lights = 1.0, coast = 1.0,
+        glow = 1.0, lights = 1.0, coast = 1.0, label = "#efe6ff", labelHalo = "#0a0d1c",
       )
   }
 
@@ -57,9 +59,16 @@ fun glowStyleJson(theme: MapTheme): String {
   val height = """["coalesce",["get","render_height"],8]"""
   val emptyLines = """{"type":"FeatureCollection","features":[]}"""
   val round = """"layout":{"line-cap":"round","line-join":"round"}"""
+  // shops and places glow in the color of their kind
+  val poiColor =
+    """["match",["get","class"],"fuel","#ffb347",""" +
+      """["restaurant","fast_food","cafe","bar","beer","ice_cream"],"#ff5c8a",""" +
+      """["shop","grocery","clothing_store","alcohol_shop"],"#4fd1ff","parking","#7c9cff","#c9b6ff"]"""
+  val font = """["Noto Sans Regular"]"""
   return """
 {
   "version": 8,
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
   "sources": {
     "omt": {"type": "vector", "url": "https://tiles.openfreemap.org/planet"},
     "route": {"type": "geojson", "data": $emptyLines},
@@ -83,6 +92,10 @@ fun glowStyleJson(theme: MapTheme): String {
       "fill-extrusion-height":$height,
       "fill-extrusion-base":["coalesce",["get","render_min_height"],0],
       "fill-extrusion-opacity":0.92}},
+    {"id":"street-label","type":"symbol","source":"omt","source-layer":"transportation_name","minzoom":15,"layout":{"symbol-placement":"line","text-field":["get","name"],"text-font":$font,"text-size":12,"text-max-angle":30},"paint":{"text-color":"${p.label}","text-opacity":0.75,"text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
+    {"id":"poi-glow","type":"circle","source":"omt","source-layer":"poi","minzoom":15,"filter":["has","name"],"paint":{"circle-radius":11,"circle-color":$poiColor,"circle-blur":1,"circle-opacity":${0.3 + 0.4 * p.glow}}},
+    {"id":"poi-dot","type":"circle","source":"omt","source-layer":"poi","minzoom":15,"filter":["has","name"],"paint":{"circle-radius":4,"circle-color":"#ffffff","circle-stroke-color":$poiColor,"circle-stroke-width":2.5}},
+    {"id":"poi-label","type":"symbol","source":"omt","source-layer":"poi","minzoom":16,"filter":["has","name"],"layout":{"text-field":["get","name"],"text-font":$font,"text-size":12,"text-offset":[0,1.1],"text-anchor":"top","text-max-width":8,"text-optional":true},"paint":{"text-color":"${p.label}","text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
     {"id":"route-halo","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":56,"line-blur":40,"line-opacity":${0.35 + 0.45 * p.glow}}},
     {"id":"route-edge","type":"line","source":"route",$round,"paint":{"line-color":"#ffffff","line-width":24,"line-opacity":${0.35 + 0.4 * (1 - p.glow)}}},
     {"id":"route","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":18}},

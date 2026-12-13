@@ -262,7 +262,8 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     try {
       // extra words like "downtown" can hide a match, so fewer words get a try
       var words = text.split(Regex("\\s+"))
-      var found = searchPlaces(text, location?.latitude, location?.longitude)
+      val addresses = runCatching { searchAddress(text, town()) }.getOrDefault(emptyList())
+      var found = addresses + searchPlaces(text, location?.latitude, location?.longitude)
       while (found.isEmpty() && words.size > 1) {
         words = words.dropLast(1)
         found = searchPlaces(words.joinToString(" "), location?.latitude, location?.longitude)
@@ -276,6 +277,53 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     } finally {
       searching = false
     }
+  }
+
+  private var townCache: String? = null
+
+  // looked up once, the car rarely leaves its town between searches
+  private suspend fun town(): String? {
+    townCache?.let { return it }
+    val here = location ?: return null
+    townCache = runCatching { townAround(here.latitude, here.longitude) }.getOrNull()
+    return townCache
+  }
+
+  /** Where the car went lately, newest first. */
+  var recents by mutableStateOf(loadRecents())
+    private set
+
+  private fun loadRecents(): List<Place> {
+    val raw = prefs.getString("recents", null) ?: return emptyList()
+    return runCatching {
+        val array = org.json.JSONArray(raw)
+        (0 until array.length()).map { i ->
+          val o = array.getJSONObject(i)
+          Place(o.getString("name"), o.optString("detail"), o.getDouble("lat"), o.getDouble("lon"))
+        }
+      }
+      .getOrDefault(emptyList())
+  }
+
+  private fun addRecent(place: Place) {
+    val list =
+      (listOf(place) +
+          recents.filter {
+            distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) > 30
+          })
+        .take(8)
+    val array = org.json.JSONArray()
+    list.forEach {
+      array.put(
+        org.json.JSONObject()
+          .put("name", it.name)
+          .put("detail", it.detail)
+          .put("lat", it.lat)
+          .put("lon", it.lon)
+      )
+    }
+    prefs.edit().putString("recents", array.toString()).apply()
+    recents = list
   }
 
   fun searchNearby(kind: Category) {
@@ -397,6 +445,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   fun start() {
     val here = location ?: return
+    destination?.let { addRecent(it) }
     navigating = true
     following = true
     spoken.clear()

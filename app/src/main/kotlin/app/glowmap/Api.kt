@@ -105,12 +105,15 @@ suspend fun searchPlaces(query: String, lat: Double?, lon: Double?): List<Place>
   }
 
 /** Kinds of places to look for around the car. */
-enum class Category(val label: String, val filter: String, val fallbackName: String) {
-  Gas("Gas", "[\"amenity\"=\"fuel\"]", "Gas station"),
-  Food("Food", "[\"amenity\"~\"^(restaurant|fast_food)$\"]", "Restaurant"),
-  Coffee("Coffee", "[\"amenity\"=\"cafe\"]", "Coffee"),
-  Grocery("Grocery", "[\"shop\"~\"^(supermarket|grocery)$\"]", "Grocery store"),
-  Parking("Parking", "[\"amenity\"=\"parking\"]", "Parking"),
+enum class Category(val label: String, val filter: String, val fallbackName: String, val color: Long) {
+  Gas("Gas", "[\"amenity\"=\"fuel\"]", "Gas station", 0xFFFFB347),
+  Charging("EV charging", "[\"amenity\"=\"charging_station\"]", "Charging station", 0xFF5CFFB0),
+  Food("Food", "[\"amenity\"~\"^(restaurant|fast_food)$\"]", "Restaurant", 0xFFFF5C8A),
+  Coffee("Coffee", "[\"amenity\"=\"cafe\"]", "Coffee", 0xFFE8A06B),
+  Grocery("Grocery", "[\"shop\"~\"^(supermarket|grocery)$\"]", "Grocery store", 0xFF4FD1FF),
+  Pharmacy("Pharmacy", "[\"amenity\"=\"pharmacy\"]", "Pharmacy", 0xFF7CF29A),
+  Parking("Parking", "[\"amenity\"=\"parking\"]", "Parking", 0xFF7C9CFF),
+  Atm("ATM", "[\"amenity\"=\"atm\"]", "ATM", 0xFFC9B6FF),
 }
 
 private suspend fun overpass(category: Category, lat: Double, lon: Double, radius: Int): List<Place> {
@@ -218,4 +221,58 @@ suspend fun fetchSpeedLimit(lat: Double, lon: Double): Int? {
 private fun parseMaxSpeed(value: String): Int? {
   val number = Regex("\\d+").find(value)?.value?.toIntOrNull() ?: return null
   return if (value.contains("mph")) number else ((number * 0.621371) / 5).roundToInt() * 5
+}
+
+private val STATES =
+  mapOf(
+    "Alabama" to "AL", "Alaska" to "AK", "Arizona" to "AZ", "Arkansas" to "AR", "California" to "CA",
+    "Colorado" to "CO", "Connecticut" to "CT", "Delaware" to "DE", "District of Columbia" to "DC",
+    "Florida" to "FL", "Georgia" to "GA", "Hawaii" to "HI", "Idaho" to "ID", "Illinois" to "IL",
+    "Indiana" to "IN", "Iowa" to "IA", "Kansas" to "KS", "Kentucky" to "KY", "Louisiana" to "LA",
+    "Maine" to "ME", "Maryland" to "MD", "Massachusetts" to "MA", "Michigan" to "MI",
+    "Minnesota" to "MN", "Mississippi" to "MS", "Missouri" to "MO", "Montana" to "MT",
+    "Nebraska" to "NE", "Nevada" to "NV", "New Hampshire" to "NH", "New Jersey" to "NJ",
+    "New Mexico" to "NM", "New York" to "NY", "North Carolina" to "NC", "North Dakota" to "ND",
+    "Ohio" to "OH", "Oklahoma" to "OK", "Oregon" to "OR", "Pennsylvania" to "PA",
+    "Rhode Island" to "RI", "South Carolina" to "SC", "South Dakota" to "SD", "Tennessee" to "TN",
+    "Texas" to "TX", "Utah" to "UT", "Vermont" to "VT", "Virginia" to "VA", "Washington" to "WA",
+    "West Virginia" to "WV", "Wisconsin" to "WI", "Wyoming" to "WY",
+  )
+
+/** The town and state around the car, like "Rowlett, TX", for completing typed addresses. */
+suspend fun townAround(lat: Double, lon: Double): String? {
+  val json = getJson("https://photon.komoot.io/reverse?lat=$lat&lon=$lon&lang=en")
+  val props = json.getJSONArray("features").optJSONObject(0)?.optJSONObject("properties") ?: return null
+  val state = props.optString("state").let { STATES[it] ?: it }
+  val city = props.optString("city").ifBlank { props.optString("town") }.ifBlank { props.optString("county") }
+  return listOf(city, state).filter { it.isNotBlank() }.joinToString(", ").ifBlank { null }
+}
+
+private fun titleCase(text: String) =
+  text.lowercase().split(" ").joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
+
+/**
+ * A street address, found by the US Census Bureau's address lookup, which knows nearly every US
+ * house number. Text without a house number isn't an address, and finds nothing here.
+ */
+suspend fun searchAddress(text: String, town: String?): List<Place> {
+  val typed = text.trim()
+  if (!Regex("^\\d+\\s+\\S").containsMatchIn(typed)) return emptyList()
+  // the lookup needs the town or the ZIP code, so the car's own town fills in for a bare street
+  val full = if (typed.contains(",") || Regex("\\b\\d{5}$").containsMatchIn(typed) || town == null) typed else "$typed, $town"
+  val json =
+    getJson(
+      "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=" +
+        URLEncoder.encode(full, "UTF-8") + "&benchmark=Public_AR_Current&format=json"
+    )
+  val matches = json.getJSONObject("result").getJSONArray("addressMatches")
+  return (0 until matches.length()).map { i ->
+    val match = matches.getJSONObject(i)
+    val coords = match.getJSONObject("coordinates")
+    // "9014 MILLWOOD DR, ROWLETT, TX, 75088"
+    val parts = match.getString("matchedAddress").split(", ")
+    val detail =
+      listOfNotNull(parts.getOrNull(1)?.let(::titleCase), parts.getOrNull(2), parts.getOrNull(3)).joinToString(", ")
+    Place(titleCase(parts.first()), detail, coords.getDouble("y"), coords.getDouble("x"))
+  }
 }

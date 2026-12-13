@@ -4,7 +4,16 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +71,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -107,6 +118,7 @@ fun GlowApp(state: AppState) {
   val context = LocalView.current.context
   var map by remember { mutableStateOf<MapLibreMap?>(null) }
   var bearing by remember { mutableDoubleStateOf(0.0) }
+  var menuOpen by remember { mutableStateOf(false) }
 
   val permissions =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -157,13 +169,8 @@ fun GlowApp(state: AppState) {
       val guidance = state.guidance
       when {
         state.navigating && guidance != null -> TurnCard(guidance)
-        state.route == null && state.destination == null -> SearchPanel(state)
-        else -> Unit
-      }
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        ThemeChip(state.themeChoice, state.theme) {
-          state.chooseTheme(ThemeChoice.entries[(state.themeChoice.ordinal + 1) % ThemeChoice.entries.size])
-        }
+        state.route == null && state.destination == null -> SearchPanel(state) { menuOpen = true }
+        else -> MenuButton { menuOpen = true }
       }
     }
 
@@ -196,11 +203,13 @@ fun GlowApp(state: AppState) {
         else -> Unit
       }
     }
+
+    SideMenu(state, open = menuOpen, onClose = { menuOpen = false })
   }
 }
 
 @Composable
-private fun SearchPanel(state: AppState) {
+private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
   val focus = LocalFocusManager.current
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     TextField(
@@ -208,6 +217,16 @@ private fun SearchPanel(state: AppState) {
       onValueChange = { state.onQueryChange(it) },
       modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)),
       placeholder = { Text("Where to?", color = Mute) },
+      leadingIcon = {
+        MenuGlyph(
+          Modifier.clickable {
+              focus.clearFocus()
+              onMenu()
+            }
+            .padding(12.dp)
+            .size(22.dp)
+        )
+      },
       singleLine = true,
       trailingIcon = {
         when {
@@ -233,40 +252,9 @@ private fun SearchPanel(state: AppState) {
           cursorColor = Pink,
         ),
     )
-    Row(
-      Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Favorite.entries.forEach { kind ->
-        Chip(
-          label = kind.label,
-          selected = false,
-          accent = state.favorites[kind] != null,
-          onClick = {
-            focus.clearFocus()
-            state.goFavorite(kind)
-          },
-        )
-      }
-      Category.entries.forEach { kind ->
-        val selected = state.category == kind
-        Box(
-          Modifier.clip(RoundedCornerShape(18.dp))
-            .background(if (selected) Pink else Glass)
-            .border(1.dp, if (selected) Pink else GlassEdge, RoundedCornerShape(18.dp))
-            .clickable {
-              focus.clearFocus()
-              if (selected) state.clearSearch() else state.searchNearby(kind)
-            }
-            .padding(horizontal = 16.dp, vertical = 9.dp)
-        ) {
-          Text(kind.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        }
-      }
-    }
     if (state.noResults && state.query.isNotBlank() && !state.searching) {
       Text(
-        "No places match \"${state.query.trim()}\". Try the name only, like \"Grapevine Mills\".",
+        "No places match \"${state.query.trim()}\". Try the name only, like \"Grapevine Mills\", or a full address with the house number.",
         color = Color.White,
         fontSize = 14.sp,
         modifier = Modifier.fillMaxWidth().glass().padding(16.dp),
@@ -549,6 +537,265 @@ private fun TurnArrow(
           close()
         }
       drawPath(head, color)
+    }
+  }
+}
+
+private val Ink = Color(0xFF14121F)
+
+private enum class MenuSection(val title: String) { Places("Places"), Nearby("Nearby"), Map("Map") }
+
+/** Three bars, the way into the side menu. */
+@Composable
+private fun MenuGlyph(modifier: Modifier = Modifier, color: Color = Color.White) {
+  Canvas(modifier) {
+    val stroke = size.height * 0.1F
+    listOf(0.22F, 0.5F, 0.78F).forEachIndexed { i, y ->
+      val end = if (i == 1) 0.7F else 0.92F
+      drawLine(color, Offset(size.width * 0.08F, size.height * y), Offset(size.width * end, size.height * y), stroke, StrokeCap.Round)
+    }
+  }
+}
+
+@Composable
+private fun MenuButton(onClick: () -> Unit) {
+  Box(Modifier.size(52.dp).glass(RoundedCornerShape(26.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    MenuGlyph(Modifier.size(22.dp))
+  }
+}
+
+/** The rail icons: a pin for places, a radar for nearby, a half sun for the map look. */
+@Composable
+private fun SectionIcon(section: MenuSection, color: Color, modifier: Modifier = Modifier) {
+  Canvas(modifier) {
+    val w = size.width
+    val line = Stroke(w * 0.09F, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    when (section) {
+      MenuSection.Places -> {
+        val pin =
+          Path().apply {
+            moveTo(w * 0.5F, w * 0.95F)
+            cubicTo(w * 0.15F, w * 0.55F, w * 0.12F, w * 0.4F, w * 0.12F, w * 0.4F)
+            cubicTo(w * 0.12F, w * 0.15F, w * 0.3F, w * 0.04F, w * 0.5F, w * 0.04F)
+            cubicTo(w * 0.7F, w * 0.04F, w * 0.88F, w * 0.15F, w * 0.88F, w * 0.4F)
+            cubicTo(w * 0.88F, w * 0.4F, w * 0.85F, w * 0.55F, w * 0.5F, w * 0.95F)
+            close()
+          }
+        drawPath(pin, color, style = line)
+        drawCircle(color, w * 0.12F, Offset(w * 0.5F, w * 0.4F))
+      }
+      MenuSection.Nearby -> {
+        drawCircle(color, w * 0.42F, style = line)
+        drawCircle(color, w * 0.24F, style = line)
+        drawCircle(color, w * 0.08F)
+      }
+      MenuSection.Map -> {
+        drawCircle(color, w * 0.42F, style = line)
+        drawArc(color, 90F, 180F, true, Offset(w * 0.08F, w * 0.08F), androidx.compose.ui.geometry.Size(w * 0.84F, w * 0.84F))
+      }
+    }
+  }
+}
+
+/**
+ * The menu that slides in from the left: an icon rail for the sections, and a list where the chosen
+ * row lights up white, fading out to the right.
+ */
+@Composable
+private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
+  var section by remember { mutableStateOf(MenuSection.Places) }
+  BackHandler(enabled = open, onBack = onClose)
+  AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45F)).clickable(onClick = onClose))
+  }
+  AnimatedVisibility(
+    open,
+    enter = slideInHorizontally { -it } + fadeIn(),
+    exit = slideOutHorizontally { -it } + fadeOut(),
+  ) {
+    Row(
+      Modifier.fillMaxHeight().width(340.dp)
+        .background(Brush.horizontalGradient(listOf(Color(0xF7080912), Color(0xEE0E101E))))
+        .drawBehind {
+          // a thin neon edge on the open side
+          drawLine(
+            Brush.verticalGradient(listOf(Color.Transparent, Pink.copy(alpha = 0.8F), Color.Transparent)),
+            Offset(size.width, 0F),
+            Offset(size.width, size.height),
+            2.dp.toPx(),
+          )
+        }
+        // taps inside the panel stay inside it
+        .pointerInput(Unit) { detectTapGestures {} }
+        .statusBarsPadding()
+        .navigationBarsPadding()
+    ) {
+      Column(
+        Modifier.width(66.dp).fillMaxHeight().padding(top = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        MenuSection.entries.forEach { item ->
+          val selected = item == section
+          Box(
+            Modifier.size(50.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (selected) Color.White.copy(alpha = 0.12F) else Color.Transparent)
+              .drawBehind {
+                if (selected) {
+                  drawLine(Pink, Offset(0F, size.height * 0.2F), Offset(0F, size.height * 0.8F), 3.dp.toPx(), StrokeCap.Round)
+                }
+              }
+              .clickable { section = item },
+            contentAlignment = Alignment.Center,
+          ) {
+            SectionIcon(item, if (selected) Pink else Mute, Modifier.size(24.dp))
+          }
+        }
+      }
+      Box(Modifier.width(1.dp).fillMaxHeight().background(GlassEdge))
+      Column(Modifier.weight(1F).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
+        Text(
+          section.title.uppercase(),
+          color = Color.White,
+          fontSize = 26.sp,
+          fontWeight = FontWeight.Black,
+          letterSpacing = 3.sp,
+          modifier = Modifier.padding(start = 20.dp, bottom = 14.dp),
+        )
+        when (section) {
+          MenuSection.Places -> PlacesList(state, onClose)
+          MenuSection.Nearby -> NearbyList(state, onClose)
+          MenuSection.Map -> MapList(state)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlacesList(state: AppState, onClose: () -> Unit) {
+  Favorite.entries.forEach { kind ->
+    val place = state.favorites[kind]
+    MenuRow(
+      badge = kind.label.take(1),
+      badgeColor = if (kind == Favorite.Home) Color(0xFF4FD1FF) else Color(0xFFFFB347),
+      label = kind.label,
+      detail = place?.name ?: "Not set yet: open a place, then Save as ${kind.label}",
+      selected = false,
+    ) {
+      if (place != null) onClose()
+      state.goFavorite(kind)
+    }
+  }
+  if (state.recents.isNotEmpty()) {
+    MenuHeader("Recent")
+    state.recents.forEach { place ->
+      MenuRow(badge = "↺", badgeColor = Mute, label = place.name, detail = place.detail, selected = false) {
+        onClose()
+        state.preview(place)
+      }
+    }
+  }
+}
+
+@Composable
+private fun NearbyList(state: AppState, onClose: () -> Unit) {
+  Category.entries.forEach { kind ->
+    val selected = state.category == kind
+    MenuRow(
+      badge = if (kind == Category.Charging) "EV" else kind.label.take(1),
+      badgeColor = Color(kind.color),
+      label = kind.label,
+      detail = if (selected) "Showing on the map now" else "Closest first",
+      selected = selected,
+    ) {
+      onClose()
+      if (selected) state.clearSearch() else state.searchNearby(kind)
+    }
+  }
+}
+
+@Composable
+private fun MapList(state: AppState) {
+  ThemeChoice.entries.forEach { choice ->
+    val (color, detail) =
+      when (choice) {
+        ThemeChoice.Auto -> Pink to "Follows the sun · now ${state.theme.name}"
+        ThemeChoice.Day -> Color(0xFF4FD1FF) to "Bright sky, soft streets"
+        ThemeChoice.Dusk -> Color(0xFFFF8A5C) to "Sunset glow"
+        ThemeChoice.Night -> Color(0xFF9A7CFF) to "Neon city lights"
+      }
+    MenuRow(
+      badge = choice.name.take(1),
+      badgeColor = color,
+      label = choice.name,
+      detail = detail,
+      selected = state.themeChoice == choice,
+    ) {
+      state.chooseTheme(choice)
+    }
+  }
+}
+
+@Composable
+private fun MenuHeader(text: String) {
+  Text(
+    text.uppercase(),
+    color = Mute,
+    fontSize = 12.sp,
+    fontWeight = FontWeight.Bold,
+    letterSpacing = 2.sp,
+    modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp),
+  )
+}
+
+/** One menu line: a glowing round badge, a name and a hint, lit white when chosen. */
+@Composable
+private fun MenuRow(
+  badge: String,
+  badgeColor: Color,
+  label: String,
+  detail: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  val text = if (selected) Ink else Color.White
+  Row(
+    Modifier.fillMaxWidth()
+      .height(62.dp)
+      .background(
+        if (selected) Brush.horizontalGradient(listOf(Color.White, Color.White.copy(alpha = 0.75F), Color.Transparent))
+        else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+      )
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(
+      Modifier.size(38.dp)
+        .drawBehind {
+          drawCircle(Brush.radialGradient(listOf(badgeColor.copy(alpha = 0.45F), Color.Transparent)), size.minDimension * 0.75F)
+        }
+        .clip(CircleShape)
+        .background(if (selected) Ink else Color(0xFF15172A))
+        .border(2.dp, badgeColor, CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(badge, color = badgeColor, fontSize = if (badge.length > 1) 12.sp else 16.sp, fontWeight = FontWeight.Black)
+    }
+    Spacer(Modifier.width(14.dp))
+    Column(Modifier.weight(1F)) {
+      Text(label, color = text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      if (detail.isNotBlank()) {
+        Text(
+          detail,
+          color = if (selected) Ink.copy(alpha = 0.7F) else Mute,
+          fontSize = 12.sp,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
   }
 }

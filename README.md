@@ -18,3 +18,10 @@ https://github.com/brittbrownfield/Glow_Map/releases/download/glow-map-latest/gl
 
 The app shows in Android Auto as a navigation app. Because it isn't from the Play Store, turn on
 **Unknown sources** in Android Auto's developer settings first.
+
+## Live traffic
+
+Traffic comes from TomTom. Add a free TomTom API key as the `TOMTOM_API_KEY`
+repository secret (Settings → Secrets and variables → Actions) and the next
+build gets traffic-timed routes, slow roads on the map and incident pins.
+Without it, the app routes with the free OSRM server and no traffic.

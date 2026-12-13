@@ -332,3 +332,30 @@ fun placesJson(list: List<Place>): String {
     }
   return """{"type":"FeatureCollection","features":[$features]}"""
 }
+
+/** Street addresses matching what's typed, house numbers included, nearest first. */
+suspend fun tomtomGeocode(query: String, lat: Double?, lon: Double?): List<Place> {
+  val near = if (lat != null && lon != null) "&lat=$lat&lon=$lon" else ""
+  return placesFrom(
+    tomtom("https://api.tomtom.com/search/2/geocode/${enc(query)}.json?key=$key&countrySet=US&limit=5&language=en-US$near")
+  )
+}
+
+/** The street address at a spot, and the town it's in. */
+suspend fun tomtomReverse(lat: Double, lon: Double): Pair<Place, Town>? {
+  val json = tomtom("https://api.tomtom.com/search/2/reverseGeocode/$lat,$lon.json?key=$key&language=en-US")
+  val address = json.optJSONArray("addresses")?.optJSONObject(0)?.optJSONObject("address") ?: return null
+  val street = listOf(address.optString("streetNumber"), address.optString("streetName")).filter { it.isNotBlank() }.joinToString(" ")
+  val city = address.optString("municipality")
+  val state = address.optString("countrySubdivision")
+  val zip = address.optString("postalCode").take(5)
+  val place =
+    Place(
+      street.ifBlank { "Dropped pin" },
+      listOf(city, "$state $zip".trim()).filter { it.isNotBlank() }.joinToString(", "),
+      lat,
+      lon,
+      "address",
+    )
+  return place to Town(city, state, zip)
+}

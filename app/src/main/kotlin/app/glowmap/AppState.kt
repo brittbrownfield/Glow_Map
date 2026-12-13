@@ -265,15 +265,36 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       // extra words like "downtown" can hide a match, so fewer words get a try
       var words = text.split(Regex("\\s+"))
       addressNote = null
-      val addresses =
-        try {
-          searchAddress(text, town())
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          addressNote = "The address lookup didn't answer (${e.message ?: e.javaClass.simpleName})."
+      searchProblem = null
+      val problems = mutableListOf<String>()
+      // TomTom's address search first: it knows house numbers across the US, in any town
+      var addresses =
+        if (hasTraffic && looksLikeAddress(text)) {
+          try {
+            tomtomGeocode(text, location?.latitude, location?.longitude).filter { it.name.firstOrNull()?.isDigit() == true }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            problems += "TomTom: ${e.message ?: e.javaClass.simpleName}"
+            emptyList()
+          }
+        } else {
           emptyList()
         }
+      if (addresses.isEmpty()) {
+        addresses =
+          try {
+            searchAddress(text, town())
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            problems += "Census: ${e.message ?: e.javaClass.simpleName}"
+            emptyList()
+          }
+      }
+      if (problems.isNotEmpty() && addresses.isEmpty()) {
+        addressNote = "The address lookup didn't answer (${problems.joinToString("; ")})."
+      }
       if (looksLikeAddress(text) && addresses.isEmpty() && addressNote == null) {
         addressNote =
           "No exact match for that house number" + (townCache?.let { " around ${it.city}, ${it.state} ${it.zip}" } ?: "") +
@@ -285,7 +306,8 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
             tomtomSearch(text, location?.latitude, location?.longitude)
           } catch (e: CancellationException) {
             throw e
-          } catch (_: Exception) {
+          } catch (e: Exception) {
+            searchProblem = "Business search didn't answer (${e.message ?: e.javaClass.simpleName})."
             emptyList()
           }
         } else {
@@ -316,6 +338,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       }
       results = found
       noResults = found.isEmpty()
+      if (found.isEmpty() && addressNote == null) addressNote = searchProblem
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -343,11 +366,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   private var townCache: Town? = null
 
+  /** Why the business search came back empty, if it failed. */
+  private var searchProblem: String? = null
+
   // looked up once, the car rarely leaves its town between searches
   private suspend fun town(): Town? {
     townCache?.let { return it }
     val here = location ?: return null
-    townCache = runCatching { townAround(here.latitude, here.longitude) }.getOrNull()
+    // TomTom knows the town reliably; the free lookup is the fallback. A miss isn't kept, so the
+    // next search tries again.
+    townCache =
+      (if (hasTraffic) runCatching { tomtomReverse(here.latitude, here.longitude)?.second }.getOrNull() else null)
+        ?: runCatching { townAround(here.latitude, here.longitude) }.getOrNull()
     return townCache
   }
 
@@ -508,6 +538,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val here = location ?: return
     selectJob = scope.launch {
       selectedRoute = runCatching { routeTo(here, place) }.getOrNull()
+    }
+  }
+
+  /** A pin dropped by holding on the map: its card shows the street address there. */
+  fun dropPin(lat: Double, lon: Double) {
+    select(Place("Dropped pin", "Finding the address…", lat, lon, "address"))
+    if (!hasTraffic) return
+    scope.launch {
+      val found = runCatching { tomtomReverse(lat, lon)?.first }.getOrNull()
+      if (selected?.lat == lat && selected?.lon == lon) {
+        selected = found ?: Place("Dropped pin", "", lat, lon, "address")
+      }
     }
   }
 

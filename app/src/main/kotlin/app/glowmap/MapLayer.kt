@@ -127,6 +127,13 @@ fun GlowMapLayer(
         onBearing(m.cameraPosition.bearing)
       }
       // a tap on a place on the map shows the route there
+      // holding on the map drops a pin there
+      m.addOnMapLongClickListener { held ->
+        if (state.navigating) return@addOnMapLongClickListener false
+        mapView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        state.dropPin(held.latitude, held.longitude)
+        true
+      }
       m.addOnMapClickListener { tapped ->
         val p = m.projection.toScreenLocation(tapped)
         val box = RectF(p.x - 28, p.y - 28, p.x + 28, p.y + 28)

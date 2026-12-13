@@ -455,6 +455,10 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   var incidents by mutableStateOf<List<Incident>>(emptyList())
     private set
 
+  /** Why the last live-traffic route didn't come through, shown on the card. */
+  var trafficError by mutableStateOf<String?>(null)
+    private set
+
   private var incidentsAt: Location? = null
   private var incidentsTime = 0L
   private var trafficCheck = 0L
@@ -464,11 +468,12 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     if (hasTraffic) {
       try {
         val facing = if (here.hasBearing() && here.hasSpeed() && here.speed > 3F) here.bearing.toDouble() else null
-        return fetchTrafficRoute(here.latitude, here.longitude, place.lat, place.lon, facing)
+        return fetchTrafficRoute(here.latitude, here.longitude, place.lat, place.lon, facing).also { trafficError = null }
       } catch (e: CancellationException) {
         throw e
-      } catch (_: Exception) {
+      } catch (e: Exception) {
         // the free router still gets there, just without traffic
+        trafficError = e.message ?: e.javaClass.simpleName
       }
     }
     return fetchRoute(here.latitude, here.longitude, place.lat, place.lon)

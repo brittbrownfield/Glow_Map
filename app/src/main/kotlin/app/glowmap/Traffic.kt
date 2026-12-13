@@ -136,6 +136,7 @@ suspend fun fetchTrafficRoute(fromLat: Double, fromLon: Double, toLat: Double, t
     steps,
     trafficDelay = summary.optDouble("trafficDelayInSeconds", 0.0),
     jams = jams,
+    live = true,
   )
 }
 

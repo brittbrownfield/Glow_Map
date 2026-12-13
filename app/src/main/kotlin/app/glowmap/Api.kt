@@ -41,6 +41,8 @@ data class Route(
   val trafficDelay: Double = 0.0,
   /** Slow stretches along the way. */
   val jams: List<Jam> = emptyList(),
+  /** Whether this route came from the live traffic service. */
+  val live: Boolean = false,
 )
 
 private const val USER_AGENT = "GlowMap/1.0 (personal navigation app)"

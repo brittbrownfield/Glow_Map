@@ -204,7 +204,7 @@ fun GlowApp(state: AppState) {
       state.message?.let { Text(it, color = Color.White, modifier = Modifier.glass().padding(14.dp)) }
       val guidance = state.guidance
       when {
-        state.navigating && guidance != null -> TripBar(guidance, state.route, onEnd = state::stop)
+        state.navigating && guidance != null -> TripBar(guidance, state.route, state.trafficError, onEnd = state::stop)
         state.destination != null && !state.navigating ->
           PreviewCard(state, onStart = state::start, onCancel = state::stop)
         else -> Unit
@@ -325,16 +325,20 @@ private fun TurnCard(guidance: Guidance) {
 
 /** How traffic changes the trip: amber with the extra minutes, or a calm note when roads are clear. */
 @Composable
-private fun TrafficNote(route: Route, modifier: Modifier = Modifier) {
+private fun TrafficNote(route: Route, error: String?, modifier: Modifier = Modifier) {
   if (!hasTraffic) return
   val extra = (route.trafficDelay / 60).roundToInt()
   val (text, color) =
-    if (extra >= 1) "+$extra min traffic" to Color(0xFFFFB347) else "Roads are clear" to Color(0xFF5CFFB0)
+    when {
+      !route.live -> "No live traffic: ${error ?: "unknown"}" to Mute
+      extra >= 1 -> "+$extra min traffic" to Color(0xFFFFB347)
+      else -> "Roads are clear" to Color(0xFF5CFFB0)
+    }
   Text(text.uppercase(), color = color, fontFamily = Bebas, fontSize = 18.sp, modifier = modifier)
 }
 
 @Composable
-private fun TripBar(guidance: Guidance, route: Route?, onEnd: () -> Unit) {
+private fun TripBar(guidance: Guidance, route: Route?, trafficError: String?, onEnd: () -> Unit) {
   val arrival = LocalTime.now().plusSeconds(guidance.remainingSeconds.toLong())
   Row(
     Modifier.fillMaxWidth().glass().padding(horizontal = 20.dp, vertical = 14.dp),
@@ -347,7 +351,7 @@ private fun TripBar(guidance: Guidance, route: Route?, onEnd: () -> Unit) {
         color = Mute,
         fontSize = 15.sp,
       )
-      route?.let { TrafficNote(it) }
+      route?.let { TrafficNote(it, trafficError) }
     }
     GlassButton("End", color = Color(0xFFFF4D6D), onClick = onEnd)
   }
@@ -399,7 +403,7 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
         "${formatDistance(route.distance)} · ${formatDuration(route.duration)} · arrive ${arrival.format(DateTimeFormatter.ofPattern("h:mm a"))}"
       }
     Text(trip.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
-    route?.let { TrafficNote(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) }
+    route?.let { TrafficNote(it, state.trafficError, Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) }
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
       Favorite.entries.forEach { kind ->
         val saved =

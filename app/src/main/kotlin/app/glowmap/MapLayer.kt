@@ -54,6 +54,8 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Point
 
@@ -125,11 +127,14 @@ fun GlowMapLayer(
         val p = m.projection.toScreenLocation(tapped)
         val box = RectF(p.x - 28, p.y - 28, p.x + 28, p.y + 28)
         val feature =
-          m.queryRenderedFeatures(box, "poi-dot", "poi-glow", "poi-label").firstOrNull()
+          m.queryRenderedFeatures(box, "poi-pin", "poi-dot", "poi-glow", "poi-label").firstOrNull()
             ?: return@addOnMapClickListener false
         val point = feature.geometry() as? Point ?: return@addOnMapClickListener false
         val name = runCatching { feature.getStringProperty("name") }.getOrNull() ?: "Place"
-        val kind = runCatching { feature.getStringProperty("class") }.getOrNull().orEmpty()
+        val sub = runCatching { feature.getStringProperty("subclass") }.getOrNull()
+        val kind =
+          if (sub == "charging_station") sub
+          else runCatching { feature.getStringProperty("class") }.getOrNull().orEmpty()
         val label = kind.replace('_', ' ').replaceFirstChar { it.uppercase() }
         state.preview(Place(name, label, point.latitude(), point.longitude(), kind))
         true
@@ -143,7 +148,7 @@ fun GlowMapLayer(
   LaunchedEffect(map, state.theme) {
     val m = map ?: return@LaunchedEffect
     style = null
-    m.setStyle(Style.Builder().fromJson(glowStyleJson(state.theme))) { style = it }
+    m.setStyle(Style.Builder().fromJson(glowStyleJson(state.theme)).withPins(context)) { style = it }
   }
 
   LaunchedEffect(style, state.route, state.routeLine, state.destination) {
@@ -152,6 +157,15 @@ fun GlowMapLayer(
     s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(lineJson(line))
     // the destination is drawn as a mission marker on top of the map instead
     s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(null))
+  }
+
+  // place pins stay off the screen while driving, so the route stands out
+  LaunchedEffect(style, state.navigating) {
+    val s = style ?: return@LaunchedEffect
+    val shown = if (state.navigating) Property.NONE else Property.VISIBLE
+    listOf("poi-pin", "poi-glow", "poi-dot", "poi-label").forEach {
+      s.getLayer(it)?.setProperties(PropertyFactory.visibility(shown))
+    }
   }
 
   // a new route shows whole, from above

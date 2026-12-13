@@ -18,6 +18,7 @@ import app.glowmap.AppState
 import app.glowmap.glowStyleJson
 import app.glowmap.lineJson
 import app.glowmap.pointJson
+import app.glowmap.withPins
 import app.glowmap.routeColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -104,7 +105,7 @@ class CarMapRenderer(
       snapshotFlow { state.theme }
         .collect { theme ->
           style = null
-          m.setStyle(Style.Builder().fromJson(glowStyleJson(theme))) {
+          m.setStyle(Style.Builder().fromJson(glowStyleJson(theme)).withPins(context)) {
             style = it
             puck?.setColor(android.graphics.Color.parseColor(routeColor(theme)))
             showRoute()

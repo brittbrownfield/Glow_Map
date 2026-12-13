@@ -34,6 +34,12 @@ private val pins =
     Pin("pin-garden", listOf("garden_centre", "florist"), R.drawable.ic_local_florist, 0xFF9BE37C.argb()),
   )
 
+private val placePin = Pin("pin-place", emptyList(), R.drawable.ic_place, 0xFFD9D4EA.argb())
+
+/** The pin image for a place of [kind], a plain one for kinds without their own. */
+fun pinFor(kind: String): String =
+  if (kind == "charging_station") "pin-ev" else pins.firstOrNull { kind in it.classes }?.id ?: placePin.id
+
 private val chargingPin = Pin("pin-ev", emptyList(), R.drawable.ic_ev_station, Category.Charging.color.argb())
 
 /** Places of other kinds get no pin, so the map shows only the useful ones. */
@@ -105,7 +111,7 @@ private fun drawPin(context: Context, pin: Pin): Bitmap {
 /** Adds every pin image to a map style before it loads. */
 fun Style.Builder.withPins(context: Context): Style.Builder {
   val trouble = IncidentKind.entries.map { Pin(it.pin, emptyList(), it.icon, it.color.argb()) }
-  val images = cache ?: (pins + chargingPin + trouble).associate { it.id to drawPin(context, it) }.also { cache = it }
+  val images = cache ?: (pins + chargingPin + placePin + trouble).associate { it.id to drawPin(context, it) }.also { cache = it }
   images.forEach { (id, bitmap) -> withImage(id, bitmap) }
   return this
 }

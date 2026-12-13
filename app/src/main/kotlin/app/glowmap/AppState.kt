@@ -278,7 +278,25 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
           "No exact match for that house number" + (townCache?.let { " around ${it.city}, ${it.state} ${it.zip}" } ?: "") +
             ". Try adding the city and ZIP, like \"$text, ${townCache?.city?.ifBlank { null } ?: "City"} ${townCache?.zip?.ifBlank { null } ?: "75000"}\"."
       }
-      val places = searchPlaces(text, location?.latitude, location?.longitude)
+      val directory =
+        if (hasTraffic) {
+          try {
+            tomtomSearch(text, location?.latitude, location?.longitude)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            emptyList()
+          }
+        } else {
+          emptyList()
+        }
+      val open = runCatching { searchPlaces(text, location?.latitude, location?.longitude) }.getOrDefault(emptyList())
+      // the business directory first; the open map fills in, without repeats
+      val places =
+        (directory + open).fold(mutableListOf<Place>()) { kept, place ->
+          if (kept.none { it.name.equals(place.name, true) && distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) < 150 }) kept += place
+          kept
+        }
       var found =
         if (addresses.isEmpty()) {
           places
@@ -370,6 +388,37 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     recents = list
   }
 
+  /** Businesses around where the map is looking, from TomTom, drawn as pins. */
+  var mapPlaces by mutableStateOf<List<Place>>(emptyList())
+    private set
+
+  private var placesCenter: DoubleArray? = null
+  private var placesTime = 0L
+  private var placesJob: Job? = null
+
+  /** The map came to rest; fetches its businesses when it's zoomed in somewhere new. */
+  fun onMapIdle(lat: Double, lon: Double, zoom: Double) {
+    if (!hasTraffic || zoom < 13.5) return
+    val here = doubleArrayOf(lon, lat)
+    val now = System.currentTimeMillis()
+    val near = placesCenter?.let { distance(it, here) < 700 } == true
+    // a few requests a minute at most, to stay well inside the free allowance
+    if ((near && now - placesTime < 15 * 60_000) || now - placesTime < 20_000) return
+    placesCenter = here
+    placesTime = now
+    val radius = if (zoom >= 15) 1_500 else 3_000
+    placesJob?.cancel()
+    placesJob = scope.launch {
+      val found = runCatching { tomtomNearby(lat, lon, radius) }.getOrNull() ?: return@launch
+      // keep what's near; drop the far-off ones so the map stays light
+      mapPlaces =
+        (found + mapPlaces)
+          .distinctBy { "${it.name}|${"%.4f".format(it.lat)}|${"%.4f".format(it.lon)}" }
+          .filter { distance(here, doubleArrayOf(it.lon, it.lat)) < 15_000 }
+          .take(400)
+    }
+  }
+
   /** Places of a kind in the map tiles already on the phone; set by the map. */
   var placesOnMap: ((Category) -> List<Place>)? = null
 
@@ -398,13 +447,27 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         }
         .take(20)
     // what the map already knows shows at once, no server needed
-    val local = runCatching { placesOnMap?.invoke(kind).orEmpty() }.getOrDefault(emptyList())
+    val local =
+      runCatching { placesOnMap?.invoke(kind).orEmpty() }.getOrDefault(emptyList()) +
+        mapPlaces.filter { it.category() == kind }
     results = local.nearestFirst()
     searchJob?.cancel()
     searchJob = scope.launch {
       searching = true
       try {
-        val remote = searchCategory(kind, here.latitude, here.longitude)
+        // TomTom's directory first, OpenStreetMap when there's no key or TomTom fails
+        val remote =
+          if (hasTraffic) {
+            try {
+              tomtomCategory(kind, here.latitude, here.longitude)
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              searchCategory(kind, here.latitude, here.longitude)
+            }
+          } else {
+            searchCategory(kind, here.latitude, here.longitude)
+          }
         results = (local + remote).nearestFirst()
       } catch (e: CancellationException) {
         throw e

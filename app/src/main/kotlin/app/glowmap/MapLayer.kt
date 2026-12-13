@@ -121,6 +121,7 @@ fun GlowMapLayer(
       }
       m.addOnCameraIdleListener {
         cameraTick++
+        m.cameraPosition.target?.let { state.onMapIdle(it.latitude, it.longitude, m.cameraPosition.zoom) }
         onBearing(m.cameraPosition.bearing)
       }
       // a tap on a place on the map shows the route there
@@ -136,10 +137,17 @@ fun GlowMapLayer(
         }
         if (state.navigating) return@addOnMapClickListener false
         val feature =
-          m.queryRenderedFeatures(box, "poi-pin", "poi-dot", "poi-glow", "poi-label").firstOrNull()
+          m.queryRenderedFeatures(box, "place-pin", "poi-pin", "poi-dot", "poi-glow", "poi-label").firstOrNull()
             ?: return@addOnMapClickListener false
         val point = feature.geometry() as? Point ?: return@addOnMapClickListener false
         val name = runCatching { feature.getStringProperty("name") }.getOrNull() ?: "Place"
+        // the directory's pins carry their own kind and address
+        if (feature.hasProperty("pin")) {
+          val kind = runCatching { feature.getStringProperty("kind") }.getOrNull().orEmpty()
+          val detail = runCatching { feature.getStringProperty("detail") }.getOrNull().orEmpty()
+          state.preview(Place(name, detail, point.latitude(), point.longitude(), kind))
+          return@addOnMapClickListener true
+        }
         val sub = runCatching { feature.getStringProperty("subclass") }.getOrNull()
         val kind =
           if (sub == "charging_station") sub
@@ -167,6 +175,10 @@ fun GlowMapLayer(
     s.getSourceAs<GeoJsonSource>("jams")?.setGeoJson(jamsJson(if (state.route != null) state.route else null))
     // the destination is drawn as a mission marker on top of the map instead
     s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(null))
+  }
+
+  LaunchedEffect(style, state.mapPlaces) {
+    style?.getSourceAs<GeoJsonSource>("places")?.setGeoJson(placesJson(state.mapPlaces))
   }
 
   LaunchedEffect(style, state.incidents) {
@@ -198,7 +210,7 @@ fun GlowMapLayer(
   LaunchedEffect(style, state.navigating) {
     val s = style ?: return@LaunchedEffect
     val shown = if (state.navigating) Property.NONE else Property.VISIBLE
-    listOf("poi-pin", "poi-glow", "poi-dot", "poi-label").forEach {
+    listOf("place-pin", "poi-pin", "poi-glow", "poi-dot", "poi-label").forEach {
       s.getLayer(it)?.setProperties(PropertyFactory.visibility(shown))
     }
   }

@@ -223,3 +223,112 @@ fun incidentQuip(kind: IncidentKind): String =
     IncidentKind.Roadwork -> "Roadwork. Orange cones have claimed this territory."
     IncidentKind.Hazard -> "Something's up on the road. Eyes open."
   }
+
+// ---- Places from TomTom's business directory, much fuller than OpenStreetMap in US suburbs ----
+
+/** TomTom's place types, turned into the OpenStreetMap-style kinds the pins and missions know. */
+private fun kindOf(poi: JSONObject): String {
+  val code = poi.optJSONArray("classifications")?.optJSONObject(0)?.optString("code").orEmpty()
+  val names = poi.optJSONArray("categories")?.let { list -> (0 until list.length()).joinToString(" ") { list.optString(it) } }.orEmpty().lowercase()
+  return when (code) {
+    "PETROL_STATION" -> "fuel"
+    "ELECTRIC_VEHICLE_STATION" -> "charging_station"
+    "RESTAURANT" -> "restaurant"
+    "CAFE_PUB" -> if ("pub" in names || "bar" in names) "bar" else "cafe"
+    "MARKET" -> "grocery"
+    "SHOP" ->
+      when {
+        "supermarket" in names || "grocery" in names || "convenience" in names -> "grocery"
+        "pharmac" in names || "drug" in names -> "pharmacy"
+        else -> "shop"
+      }
+    "SHOPPING_CENTER", "DEPARTMENT_STORE" -> "shop"
+    "PHARMACY" -> "pharmacy"
+    "OPEN_PARKING_AREA", "PARKING_GARAGE" -> "parking"
+    "ATM" -> "atm"
+    "BANK" -> "bank"
+    "HOTEL_MOTEL" -> "lodging"
+    "HOSPITAL_POLYCLINIC", "DOCTOR", "DENTIST", "EMERGENCY_MEDICAL_SERVICE" -> "hospital"
+    "SCHOOL", "COLLEGE_UNIVERSITY" -> "school"
+    "SPORTS_CENTER", "CLUB_ASSOCIATION" -> if ("fitness" in names || "gym" in names) "fitness" else ""
+    "CINEMA" -> "cinema"
+    "THEATER" -> "theatre"
+    else -> if ("coffee" in names) "cafe" else if ("restaurant" in names) "restaurant" else ""
+  }
+}
+
+private fun placesFrom(json: JSONObject): List<Place> {
+  val results = json.optJSONArray("results") ?: return emptyList()
+  return (0 until results.length()).mapNotNull { i ->
+    val result = results.getJSONObject(i)
+    val position = result.optJSONObject("position") ?: return@mapNotNull null
+    val address = result.optJSONObject("address") ?: JSONObject()
+    val poi = result.optJSONObject("poi")
+    if (poi != null) {
+      val street = listOf(address.optString("streetNumber"), address.optString("streetName")).filter { it.isNotBlank() }.joinToString(" ")
+      val town = address.optString("municipality")
+      Place(
+        poi.optString("name"),
+        listOf(street, town).filter { it.isNotBlank() }.joinToString(", "),
+        position.getDouble("lat"),
+        position.getDouble("lon"),
+        kindOf(poi),
+      )
+    } else {
+      // a street address rather than a business
+      val line = address.optString("freeformAddress")
+      val first = line.substringBefore(",").trim()
+      if (first.isBlank()) return@mapNotNull null
+      Place(first, line.substringAfter(",", "").trim(), position.getDouble("lat"), position.getDouble("lon"), "address")
+    }
+  }
+}
+
+private fun enc(text: String) = java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+/** Names and addresses that match what's typed, nearest first. */
+suspend fun tomtomSearch(query: String, lat: Double?, lon: Double?): List<Place> {
+  val near = if (lat != null && lon != null) "&lat=$lat&lon=$lon" else ""
+  return placesFrom(
+    tomtom(
+      "https://api.tomtom.com/search/2/search/${enc(query)}.json?key=$key&limit=12&countrySet=US&typeahead=true&language=en-US$near"
+    )
+  )
+}
+
+private fun categoryWords(category: Category) =
+  when (category) {
+    Category.Gas -> "petrol station"
+    Category.Charging -> "electric vehicle station"
+    Category.Food -> "restaurant"
+    Category.Coffee -> "coffee shop"
+    Category.Grocery -> "supermarket"
+    Category.Pharmacy -> "pharmacy"
+    Category.Parking -> "parking"
+    Category.Atm -> "atm"
+  }
+
+/** The closest places of a kind. */
+suspend fun tomtomCategory(category: Category, lat: Double, lon: Double): List<Place> =
+  placesFrom(
+    tomtom(
+      "https://api.tomtom.com/search/2/categorySearch/${enc(categoryWords(category))}.json" +
+        "?key=$key&lat=$lat&lon=$lon&radius=15000&limit=20&language=en-US"
+    )
+  ).map { if (it.category() == null) it.copy(kind = category.name) else it }
+
+/** Every business around a spot, for the pins on the map. */
+suspend fun tomtomNearby(lat: Double, lon: Double, radius: Int): List<Place> =
+  placesFrom(
+    tomtom("https://api.tomtom.com/search/2/nearbySearch/.json?key=$key&lat=$lat&lon=$lon&radius=$radius&limit=100&language=en-US")
+  )
+
+/** Map pins for the directory's places, each with its own kind's bubble. */
+fun placesJson(list: List<Place>): String {
+  val features =
+    list.joinToString(",") { place ->
+      val props = JSONObject().put("name", place.name).put("detail", place.detail).put("kind", place.kind).put("pin", pinFor(place.kind))
+      """{"type":"Feature","properties":$props,"geometry":{"type":"Point","coordinates":[${place.lon},${place.lat}]}}"""
+    }
+  return """{"type":"FeatureCollection","features":[$features]}"""
+}

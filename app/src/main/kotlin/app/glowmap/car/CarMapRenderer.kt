@@ -105,7 +105,7 @@ class CarMapRenderer(
       snapshotFlow { state.theme }
         .collect { theme ->
           style = null
-          m.setStyle(Style.Builder().fromJson(glowStyleJson(theme)).withPins(context)) {
+          m.setStyle(Style.Builder().fromJson(glowStyleJson(theme)).withPins(carContext)) {
             style = it
             puck?.setColor(android.graphics.Color.parseColor(routeColor(theme)))
             showRoute()

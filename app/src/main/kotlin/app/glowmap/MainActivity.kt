@@ -628,7 +628,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
   BackHandler(enabled = open, onBack = onClose)
   LaunchedEffect(tab, open) {
     val pick = tab
-    if (open && pick is MenuTab.Nearby && (state.category != pick.kind || state.results.isEmpty())) {
+    if (open && pick is MenuTab.Nearby && state.category != pick.kind) {
       state.searchNearby(pick.kind)
     }
   }
@@ -743,7 +743,16 @@ private fun NearbyList(state: AppState, kind: Category, onClose: () -> Unit) {
   val showing = state.category == kind
   when {
     !showing || (state.searching && state.results.isEmpty()) -> MenuNote("Scanning the area…")
-    state.results.isEmpty() -> MenuNote("Nothing turned up nearby.")
+    state.results.isEmpty() -> {
+      MenuNote(state.nearbyError ?: "Nothing turned up nearby.")
+      Text(
+        "TRY AGAIN",
+        color = Pink,
+        fontFamily = Bebas,
+        fontSize = 24.sp,
+        modifier = Modifier.clickable { state.searchNearby(kind) }.padding(start = 6.dp, top = 10.dp),
+      )
+    }
     else ->
       state.results.forEachIndexed { i, place ->
         if (i == 1) MenuHeader("More nearby")

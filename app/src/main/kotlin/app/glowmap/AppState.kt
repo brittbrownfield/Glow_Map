@@ -327,6 +327,13 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     recents = list
   }
 
+  /** Places of a kind in the map tiles already on the phone; set by the map. */
+  var placesOnMap: ((Category) -> List<Place>)? = null
+
+  /** Why the last nearby search came back empty-handed, if a server let it down. */
+  var nearbyError by mutableStateOf<String?>(null)
+    private set
+
   fun searchNearby(kind: Category) {
     val here = location
     if (here == null) {
@@ -335,16 +342,31 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     }
     query = ""
     category = kind
+    nearbyError = null
+    val spot = doubleArrayOf(here.longitude, here.latitude)
+    fun List<Place>.nearestFirst() =
+      sortedBy { distance(spot, doubleArrayOf(it.lon, it.lat)) }
+        // the same place can sit in two map tiles, or come from both sources
+        .fold(mutableListOf<Place>()) { kept, place ->
+          if (kept.none { it.name == place.name && distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) < 80 }) {
+            kept += place
+          }
+          kept
+        }
+        .take(20)
+    // what the map already knows shows at once, no server needed
+    val local = runCatching { placesOnMap?.invoke(kind).orEmpty() }.getOrDefault(emptyList())
+    results = local.nearestFirst()
     searchJob?.cancel()
     searchJob = scope.launch {
       searching = true
       try {
-        results = searchCategory(kind, here.latitude, here.longitude)
-        if (results.isEmpty()) message = "No ${kind.label.lowercase()} found nearby"
+        val remote = searchCategory(kind, here.latitude, here.longitude)
+        results = (local + remote).nearestFirst()
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        message = "Search didn't work: ${e.message}"
+        if (results.isEmpty()) nearbyError = "The places server is busy right now."
       } finally {
         searching = false
       }
@@ -355,6 +377,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     searchJob?.cancel()
     query = ""
     category = null
+    nearbyError = null
     results = emptyList()
     noResults = false
     searching = false

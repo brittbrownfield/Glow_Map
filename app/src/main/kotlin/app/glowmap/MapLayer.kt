@@ -57,6 +57,7 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.geojson.Point
 
 internal fun lineJson(points: List<DoubleArray>): String {
@@ -157,6 +158,27 @@ fun GlowMapLayer(
     s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(lineJson(line))
     // the destination is drawn as a mission marker on top of the map instead
     s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(null))
+  }
+
+  // the nearby lists start from the places in the map tiles already loaded
+  DisposableEffect(style) {
+    val s = style
+    state.placesOnMap =
+      s?.let { loaded ->
+        { kind: Category ->
+          val source = loaded.getSourceAs<VectorSource>("omt")
+          source?.querySourceFeatures(arrayOf("poi"), null).orEmpty().mapNotNull { feature ->
+            val point = feature.geometry() as? Point ?: return@mapNotNull null
+            val name = runCatching { feature.getStringProperty("name") }.getOrNull() ?: return@mapNotNull null
+            val sub = runCatching { feature.getStringProperty("subclass") }.getOrNull()
+            val cls = runCatching { feature.getStringProperty("class") }.getOrNull().orEmpty()
+            val label = (sub ?: cls).replace('_', ' ').replaceFirstChar { it.uppercase() }
+            Place(name, label, point.latitude(), point.longitude(), if (sub == "charging_station") sub else cls)
+              .takeIf { it.category() == kind }
+          }
+        }
+      }
+    onDispose { state.placesOnMap = null }
   }
 
   // place pins stay off the screen while driving, so the route stands out

@@ -57,6 +57,31 @@ private suspend fun getJson(url: String): JSONObject =
     }
   }
 
+/**
+ * Overpass, the OpenStreetMap search, runs on a few public servers. The main one turns people away
+ * when busy, so the others get a try.
+ */
+private val overpassServers =
+  listOf(
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+  )
+
+private suspend fun overpassJson(query: String): JSONObject {
+  var failure: Exception? = null
+  for (server in overpassServers) {
+    try {
+      return getJson("$server?data=" + URLEncoder.encode(query, "UTF-8"))
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      failure = e
+    }
+  }
+  throw failure ?: IllegalStateException("No place server answered")
+}
+
 private const val NEARBY_DEGREES = 0.75
 
 private fun parsePhoton(json: JSONObject, query: String): List<Place> {
@@ -120,7 +145,7 @@ enum class Category(val label: String, val filter: String, val fallbackName: Str
 
 private suspend fun overpass(category: Category, lat: Double, lon: Double, radius: Int): List<Place> {
   val query = "[out:json][timeout:20];nwr${category.filter}(around:$radius,$lat,$lon);out center 80;"
-  val json = getJson("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
+  val json = overpassJson(query)
   val elements = json.getJSONArray("elements")
   return (0 until elements.length()).mapNotNull { i ->
     val element = elements.getJSONObject(i)
@@ -140,8 +165,7 @@ private suspend fun overpass(category: Category, lat: Double, lon: Double, radiu
 
 /** The nearest places of a kind, from OpenStreetMap through the Overpass API. */
 suspend fun searchCategory(category: Category, lat: Double, lon: Double): List<Place> {
-  var places = overpass(category, lat, lon, 8_000)
-  if (places.size < 5) places = overpass(category, lat, lon, 25_000)
+  val places = overpass(category, lat, lon, 15_000)
   val here = doubleArrayOf(lon, lat)
   return places.sortedBy { distance(here, doubleArrayOf(it.lon, it.lat)) }.take(20)
 }
@@ -198,7 +222,7 @@ private fun lanesOf(step: JSONObject): List<Lane> {
  */
 suspend fun fetchSpeedLimit(lat: Double, lon: Double): Int? {
   val query = "[out:json][timeout:10];way(around:25,$lat,$lon)[highway][maxspeed];out tags geom;"
-  val json = getJson("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
+  val json = overpassJson(query)
   val ways = json.getJSONArray("elements")
   val here = doubleArrayOf(lon, lat)
   var best: Int? = null

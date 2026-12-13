@@ -1,7 +1,6 @@
 package app.glowmap
 
 import androidx.annotation.DrawableRes
-import kotlin.math.abs
 
 /** How a destination is shown: as a mission, with a title, a joke and a badge. */
 data class Mission(val title: String, val line: String, @DrawableRes val icon: Int, val color: Long)
@@ -64,6 +63,10 @@ private val lines =
         "Intel says they have a combo meal. Move.",
         "Extra napkins. Trust me on this one.",
         "The drive-thru line is the real boss fight.",
+        "Order with confidence. Never admit you meant to get the other thing.",
+        "Bring back snacks for the crew. Or don't. They'll never know.",
+        "Calories don't count on missions. Everyone knows this.",
+        "Check the bag before you leave. Every. Single. Time.",
       ),
     Category.Coffee to
       listOf(
@@ -112,13 +115,24 @@ private val anywhere =
     "The destination is marked. Make it look easy.",
   )
 
-/**
- * One line from [options]. It changes every 20 minutes, so the same place gets fresh banter on
- * another trip, while the card and the map agree in the moment.
- */
-private fun pick(options: List<String>, seed: String): String {
+// the line each place got, so the card and the mission screen agree; refreshed every 20 minutes
+private val chosen = HashMap<String, String>()
+
+// lines used lately, per kind, so neighbors don't repeat each other
+private val lately = HashMap<Int, ArrayDeque<String>>()
+
+/** A line from [options] that hasn't been used lately, kept for this place for a while. */
+private fun pick(options: List<String>, place: Place): String {
   val window = System.currentTimeMillis() / (20 * 60_000)
-  return options[abs((seed + window).hashCode()) % options.size]
+  val key = "${place.name}|${"%.4f".format(place.lat)}|${"%.4f".format(place.lon)}|$window"
+  return chosen.getOrPut(key) {
+    val used = lately.getOrPut(options.hashCode()) { ArrayDeque() }
+    val line = options.filterNot { it in used }.ifEmpty { options }.random()
+    used.addLast(line)
+    // remember all but one, so every line gets a turn before any comes back
+    while (used.size >= options.size) used.removeFirst()
+    line
+  }
 }
 
 /** The mission for heading to [place]; Home and Work get their own. */
@@ -131,14 +145,14 @@ fun missionFor(place: Place, favorites: Map<Favorite, Place>): Mission {
     Favorite.Home ->
       Mission(
         "Head Home",
-        pick(listOf("Return to the safehouse. Lay low.", "Get home. Pants optional on arrival.", "Back to base. The couch awaits."), place.name),
+        pick(listOf("Return to the safehouse. Lay low.", "Get home. Pants optional on arrival.", "Back to base. The couch awaits."), place),
         R.drawable.ic_home,
         0xFF4FD1FF,
       )
     Favorite.Work ->
       Mission(
         "Head to Work",
-        pick(listOf("Clock in. Look busy. Repeat.", "Report to HQ. Coffee first, questions later.", "Infiltrate the office. Blend in at the meeting."), place.name),
+        pick(listOf("Clock in. Look busy. Repeat.", "Report to HQ. Coffee first, questions later.", "Infiltrate the office. Blend in at the meeting."), place),
         R.drawable.ic_work,
         0xFFFFB347,
       )
@@ -146,7 +160,7 @@ fun missionFor(place: Place, favorites: Map<Favorite, Place>): Mission {
       val kind = place.category()
       Mission(
         "Head to ${place.name}",
-        pick(kind?.let { lines[it] } ?: anywhere, place.name),
+        pick(kind?.let { lines[it] } ?: anywhere, place),
         kind?.icon() ?: R.drawable.ic_flag,
         kind?.color ?: MissionPink,
       )

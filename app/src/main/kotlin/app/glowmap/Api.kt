@@ -265,31 +265,28 @@ private val STATES =
     "West Virginia" to "WV", "Wisconsin" to "WI", "Wyoming" to "WY",
   )
 
-/** The town and state around the car, like "Rowlett, TX", for completing typed addresses. */
-suspend fun townAround(lat: Double, lon: Double): String? {
-  val json = getJson("https://photon.komoot.io/reverse?lat=$lat&lon=$lon&lang=en")
+/** The town, state and ZIP code around the car, for completing typed addresses. */
+data class Town(val city: String, val state: String, val zip: String)
+
+suspend fun townAround(lat: Double, lon: Double): Town? {
+  val json = getJson("https://photon.komoot.io/reverse?lat=$lat&lon=$lon&lang=en&limit=1")
   val props = json.getJSONArray("features").optJSONObject(0)?.optJSONObject("properties") ?: return null
   val state = props.optString("state").let { STATES[it] ?: it }
-  val city = props.optString("city").ifBlank { props.optString("town") }.ifBlank { props.optString("county") }
-  return listOf(city, state).filter { it.isNotBlank() }.joinToString(", ").ifBlank { null }
+  val city = props.optString("city").ifBlank { props.optString("town") }.ifBlank { props.optString("village") }
+  return Town(city, state, props.optString("postcode").take(5))
 }
 
 private fun titleCase(text: String) =
   text.lowercase().split(" ").joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
 
-/**
- * A street address, found by the US Census Bureau's address lookup, which knows nearly every US
- * house number. Text without a house number isn't an address, and finds nothing here.
- */
-suspend fun searchAddress(text: String, town: String?): List<Place> {
-  val typed = text.trim()
-  if (!Regex("^\\d+\\s+\\S").containsMatchIn(typed)) return emptyList()
-  // the lookup needs the town or the ZIP code, so the car's own town fills in for a bare street
-  val full = if (typed.contains(",") || Regex("\\b\\d{5}$").containsMatchIn(typed) || town == null) typed else "$typed, $town"
+/** Whether the text starts like a street address: a house number, then a street. */
+fun looksLikeAddress(text: String) = Regex("^\\d+\\s+\\S").containsMatchIn(text.trim())
+
+private suspend fun census(address: String): List<Place> {
   val json =
     getJson(
       "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=" +
-        URLEncoder.encode(full, "UTF-8") + "&benchmark=Public_AR_Current&format=json"
+        URLEncoder.encode(address, "UTF-8") + "&benchmark=Public_AR_Current&format=json"
     )
   val matches = json.getJSONObject("result").getJSONArray("addressMatches")
   return (0 until matches.length()).map { i ->
@@ -299,6 +296,40 @@ suspend fun searchAddress(text: String, town: String?): List<Place> {
     val parts = match.getString("matchedAddress").split(", ")
     val detail =
       listOfNotNull(parts.getOrNull(1)?.let(::titleCase), parts.getOrNull(2), parts.getOrNull(3)).joinToString(", ")
-    Place(titleCase(parts.first()), detail, coords.getDouble("y"), coords.getDouble("x"))
+    Place(titleCase(parts.first()), detail, coords.getDouble("y"), coords.getDouble("x"), "address")
   }
+}
+
+/**
+ * A street address, found by the US Census Bureau's address lookup, which knows nearly every US
+ * house number. The lookup needs the town or ZIP code, so the car's own fill in when the typed
+ * address has neither, trying the fullest version first.
+ */
+suspend fun searchAddress(text: String, town: Town?): List<Place> {
+  val typed = text.trim().trimEnd(',')
+  if (!looksLikeAddress(typed)) return emptyList()
+  val complete = typed.contains(",") || Regex("\\b\\d{5}$").containsMatchIn(typed)
+  val tries =
+    if (complete || town == null) {
+      listOf(typed)
+    } else {
+      listOfNotNull(
+        listOf(town.city, "${town.state} ${town.zip}".trim()).filter { it.isNotBlank() }.joinToString(", ").ifBlank { null }?.let { "$typed, $it" },
+        town.zip.ifBlank { null }?.let { "$typed, $it" },
+        listOf(town.city, town.state).filter { it.isNotBlank() }.joinToString(", ").ifBlank { null }?.let { "$typed, $it" },
+      ).distinct()
+    }
+  var failure: Exception? = null
+  for (address in tries) {
+    try {
+      val found = census(address)
+      if (found.isNotEmpty()) return found
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      failure = e
+    }
+  }
+  failure?.let { throw it }
+  return emptyList()
 }

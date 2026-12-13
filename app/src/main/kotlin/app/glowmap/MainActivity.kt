@@ -258,6 +258,10 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
           cursorColor = Pink,
         ),
     )
+    val note = state.addressNote
+    if (note != null && state.query.isNotBlank() && !state.searching) {
+      Text(note, color = Color.White, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().glass().padding(14.dp))
+    }
     if (state.noResults && state.query.isNotBlank() && !state.searching) {
       Text(
         "No places match \"${state.query.trim()}\". Try the name only, like \"Grapevine Mills\", or a full address with the house number.",

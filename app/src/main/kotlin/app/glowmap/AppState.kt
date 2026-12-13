@@ -262,7 +262,21 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     try {
       // extra words like "downtown" can hide a match, so fewer words get a try
       var words = text.split(Regex("\\s+"))
-      val addresses = runCatching { searchAddress(text, town()) }.getOrDefault(emptyList())
+      addressNote = null
+      val addresses =
+        try {
+          searchAddress(text, town())
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          addressNote = "The address lookup didn't answer (${e.message ?: e.javaClass.simpleName})."
+          emptyList()
+        }
+      if (looksLikeAddress(text) && addresses.isEmpty() && addressNote == null) {
+        addressNote =
+          "No exact match for that house number" + (townCache?.let { " around ${it.city}, ${it.state} ${it.zip}" } ?: "") +
+            ". Try adding the city and ZIP, like \"$text, ${townCache?.city?.ifBlank { null } ?: "City"} ${townCache?.zip?.ifBlank { null } ?: "75000"}\"."
+      }
       var found = addresses + searchPlaces(text, location?.latitude, location?.longitude)
       while (found.isEmpty() && words.size > 1) {
         words = words.dropLast(1)
@@ -279,10 +293,14 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     }
   }
 
-  private var townCache: String? = null
+  /** Why a typed street address wasn't found exactly, shown under the search bar. */
+  var addressNote by mutableStateOf<String?>(null)
+    private set
+
+  private var townCache: Town? = null
 
   // looked up once, the car rarely leaves its town between searches
-  private suspend fun town(): String? {
+  private suspend fun town(): Town? {
     townCache?.let { return it }
     val here = location ?: return null
     townCache = runCatching { townAround(here.latitude, here.longitude) }.getOrNull()
@@ -378,6 +396,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     query = ""
     category = null
     nearbyError = null
+    addressNote = null
     results = emptyList()
     noResults = false
     searching = false

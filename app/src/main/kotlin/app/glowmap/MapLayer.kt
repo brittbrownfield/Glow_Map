@@ -325,6 +325,7 @@ fun GlowMapLayer(
         picked,
         away,
         mission = remember(picked, state.favorites) { missionFor(picked, state.favorites) },
+        trip = state.selectedRoute,
         onGo = { state.preview(picked) },
         onClose = state::clearSelection,
         modifier =

@@ -495,12 +495,26 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   var selected by mutableStateOf<Place?>(null)
     private set
 
+  /** The drive to the tapped place, once found, for its card. */
+  var selectedRoute by mutableStateOf<Route?>(null)
+    private set
+
+  private var selectJob: Job? = null
+
   fun select(place: Place) {
     selected = place
+    selectedRoute = null
+    selectJob?.cancel()
+    val here = location ?: return
+    selectJob = scope.launch {
+      selectedRoute = runCatching { routeTo(here, place) }.getOrNull()
+    }
   }
 
   fun clearSelection() {
+    selectJob?.cancel()
     selected = null
+    selectedRoute = null
   }
 
   /** Which part of the map a picked glow color is for. */
@@ -538,9 +552,14 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       return
     }
     if (destination == null) followBeforePreview = following
-    selected = null
+    val ready = selectedRoute.takeIf { selected == place }
+    clearSelection()
     results = emptyList()
     destination = place
+    if (ready != null) {
+      useRoute(ready)
+      return
+    }
     scope.launch {
       try {
         useRoute(routeTo(here, place))

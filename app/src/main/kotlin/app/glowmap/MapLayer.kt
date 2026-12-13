@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -234,12 +235,22 @@ fun GlowMapLayer(
         location?.let {
           formatDistance(distance(doubleArrayOf(it.longitude, it.latitude), doubleArrayOf(dest.lon, dest.lat)))
         }
-      val half = with(LocalDensity.current) { 48.dp.toPx() }
-      val top = with(LocalDensity.current) { 32.dp.toPx() }
+      val density = LocalDensity.current
+      val half = with(density) { 48.dp.toPx() }
+      val top = with(density) { 32.dp.toPx() }
+      // right next to the car, the marker shrinks and lifts off the car arrow, like a pin above it
+      val car = location?.let { remember(cameraTick, it) { m.projection.toScreenLocation(LatLng(it.latitude, it.longitude)) } }
+      val close = car != null && kotlin.math.hypot((car.x - spot.x).toDouble(), (car.y - spot.y).toDouble()) < with(density) { 90.dp.toPx() }
+      val lift = if (close) with(density) { 58.dp.toPx() } else 0F
       MissionMarker(
         mission,
-        away,
-        Modifier.offset { IntOffset((spot.x - half).roundToInt(), (spot.y - top).roundToInt()) },
+        away.takeUnless { close },
+        Modifier.offset { IntOffset((spot.x - half).roundToInt(), (spot.y - top - lift).roundToInt()) }
+          .graphicsLayer {
+            val scale = if (close) 0.75F else 1F
+            scaleX = scale
+            scaleY = scale
+          },
       )
     }
     if (m != null && location != null) {

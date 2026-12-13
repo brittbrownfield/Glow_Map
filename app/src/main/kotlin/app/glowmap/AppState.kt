@@ -277,7 +277,19 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
           "No exact match for that house number" + (townCache?.let { " around ${it.city}, ${it.state} ${it.zip}" } ?: "") +
             ". Try adding the city and ZIP, like \"$text, ${townCache?.city?.ifBlank { null } ?: "City"} ${townCache?.zip?.ifBlank { null } ?: "75000"}\"."
       }
-      var found = addresses + searchPlaces(text, location?.latitude, location?.longitude)
+      val places = searchPlaces(text, location?.latitude, location?.longitude)
+      var found =
+        if (addresses.isEmpty()) {
+          places
+        } else {
+          // with the exact house found, the bare street and other houses with that number are noise
+          val streets = addresses.map { streetKey(it.name) }.toSet()
+          val number = text.trim().takeWhile { it.isDigit() }
+          addresses +
+            places.filterNot { place ->
+              streetKey(place.name) in streets || place.name.trim().startsWith("$number ")
+            }
+        }
       while (found.isEmpty() && words.size > 1) {
         words = words.dropLast(1)
         found = searchPlaces(words.joinToString(" "), location?.latitude, location?.longitude)
@@ -292,6 +304,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       searching = false
     }
   }
+
+  private val streetWords =
+    mapOf(
+      "drive" to "dr", "street" to "st", "road" to "rd", "lane" to "ln", "avenue" to "ave",
+      "court" to "ct", "boulevard" to "blvd", "circle" to "cir", "parkway" to "pkwy",
+      "place" to "pl", "trail" to "trl", "highway" to "hwy", "terrace" to "ter",
+    )
+
+  /** A street name without its house number, in short form: "9014 Millwood Dr" → "millwood dr". */
+  private fun streetKey(name: String): String =
+    name.lowercase().trim().replace(Regex("^\\d+\\s+"), "").split(Regex("\\s+"))
+      .joinToString(" ") { streetWords[it.trimEnd('.')] ?: it.trimEnd('.') }
 
   /** Why a typed street address wasn't found exactly, shown under the search bar. */
   var addressNote by mutableStateOf<String?>(null)

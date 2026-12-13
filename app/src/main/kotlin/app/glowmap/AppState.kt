@@ -551,6 +551,13 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       message = "Waiting for your location"
       return
     }
+    if (picking != null) {
+      // choosing Home or Work: this place asks to be saved, nothing is routed
+      pickCandidate = place
+      results = emptyList()
+      clearSelection()
+      return
+    }
     if (destination == null) followBeforePreview = following
     val ready = selectedRoute.takeIf { selected == place }
     clearSelection()
@@ -697,10 +704,42 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   fun goFavorite(kind: Favorite) {
     val place = favorites[kind]
     if (place == null) {
-      message = "Search for your ${kind.label.lowercase()}, then tap Save as ${kind.label}"
+      startPicking(kind)
       return
     }
     preview(place)
+  }
+
+  /** Home or Work being chosen; places picked meanwhile ask to be saved instead of routed to. */
+  var picking by mutableStateOf<Favorite?>(null)
+    private set
+
+  /** The place waiting for a yes before it becomes Home or Work. */
+  var pickCandidate by mutableStateOf<Place?>(null)
+    private set
+
+  fun startPicking(kind: Favorite) {
+    if (destination != null && !navigating) cancelPreview()
+    clearSearch()
+    clearSelection()
+    pickCandidate = null
+    picking = kind
+  }
+
+  fun cancelPicking() {
+    picking = null
+    pickCandidate = null
+  }
+
+  fun dropCandidate() {
+    pickCandidate = null
+  }
+
+  fun confirmPick() {
+    val kind = picking ?: return
+    val place = pickCandidate ?: return
+    saveFavorite(kind, place)
+    cancelPicking()
   }
 
   fun start() {

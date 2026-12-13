@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -217,7 +218,10 @@ fun GlowApp(state: AppState) {
       }
       state.message?.let { Text(it, color = Color.White, modifier = Modifier.glass().padding(14.dp)) }
       val guidance = state.guidance
+      val candidate = state.pickCandidate
+      val picking = state.picking
       when {
+        candidate != null && picking != null -> ConfirmFavoriteCard(picking, candidate, state)
         state.navigating && guidance != null -> TripBar(guidance, state.route, state.trafficError, onEnd = state::stop)
         state.destination != null && !state.navigating ->
           PreviewCard(state, onStart = state::start, onCancel = state::cancelPreview)
@@ -233,11 +237,31 @@ fun GlowApp(state: AppState) {
 private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
   val focus = LocalFocusManager.current
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    state.picking?.let { kind ->
+      Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(Color(0xF01C2030))
+          .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height)) }
+          .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1F)) {
+          Text("CHOOSING YOUR ${kind.label.uppercase()}", color = Color.White, fontFamily = Bebas, fontSize = 22.sp)
+          Text("Search below, or tap a place on the map", color = Mute, fontSize = 13.sp)
+        }
+        Text(
+          "CANCEL",
+          color = Pink,
+          fontFamily = Bebas,
+          fontSize = 20.sp,
+          modifier = Modifier.clickable { state.cancelPicking() }.padding(10.dp),
+        )
+      }
+    }
     TextField(
       value = state.query,
       onValueChange = { state.onQueryChange(it) },
       modifier = Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp)),
-      placeholder = { Text("Where to?", color = Mute) },
+      placeholder = { Text(state.picking?.let { "Search for your ${it.label.lowercase()}…" } ?: "Where to?", color = Mute) },
       leadingIcon = {
         MenuGlyph(
           Modifier.clickable {
@@ -418,20 +442,25 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
       }
     Text(trip.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
     route?.let { TrafficNote(it, state.trafficError, Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) }
-    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-      Favorite.entries.forEach { kind ->
-        val saved =
-          state.favorites[kind]?.let {
-            distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) < 30
-          } == true
-        Text(
-          if (saved) "★ ${kind.label}" else "Save as ${kind.label}",
-          color = if (saved) Pink else Mute,
-          fontSize = 13.sp,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.clickable(enabled = !saved) { state.saveFavorite(kind, place) }.padding(vertical = 8.dp),
-        )
-      }
+    if (route != null) {
+      val context = LocalContext.current
+      Text(
+        "⤴  Share ETA",
+        color = Mute,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier =
+          Modifier.padding(horizontal = 16.dp)
+            .clickable {
+              val arrive = LocalTime.now().plusSeconds(route.duration.toLong()).format(DateTimeFormatter.ofPattern("h:mm a"))
+              val text = "Heading to ${place.name}, arriving around $arrive (${formatDistance(route.distance)} away)."
+              val send =
+                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                  .putExtra(android.content.Intent.EXTRA_TEXT, text)
+              context.startActivity(android.content.Intent.createChooser(send, "Share ETA"))
+            }
+            .padding(vertical = 10.dp),
+      )
     }
     Row(
       Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
@@ -744,13 +773,18 @@ private fun PlacesList(state: AppState, onClose: () -> Unit) {
     MenuRow(
       icon = if (kind == Favorite.Home) R.drawable.ic_home else R.drawable.ic_work,
       color = if (kind == Favorite.Home) Color(0xFF4FD1FF) else Color(0xFFFFB347),
-      label = if (place == null) kind.label else "Head ${if (kind == Favorite.Home) "home" else "to work"}",
+      label = if (place == null) "Set your ${kind.label.lowercase()}" else "Head ${if (kind == Favorite.Home) "home" else "to work"}",
       detail = place?.let { listOfNotNull(state.awayText(it), it.name).joinToString(" · ") }
-        ?: "Not set yet: open a place, then Save as ${kind.label}",
+        ?: "Tap to choose it",
       selected = i == 0 && place != null,
-      chevron = place != null,
+      // changing Home or Work is its own step, never a stray tap
+      action = if (place != null) "Change" else null,
+      onAction = {
+        onClose()
+        state.startPicking(kind)
+      },
     ) {
-      if (place != null) onClose()
+      onClose()
       state.goFavorite(kind)
     }
   }
@@ -856,6 +890,8 @@ private fun MenuRow(
   detail: String,
   selected: Boolean,
   chevron: Boolean = false,
+  action: String? = null,
+  onAction: () -> Unit = {},
   onClick: () -> Unit,
 ) {
   val text = if (selected) Ink else Color.White
@@ -893,6 +929,15 @@ private fun MenuRow(
             overflow = TextOverflow.Ellipsis,
           )
         }
+      }
+      if (action != null) {
+        Text(
+          action.uppercase(),
+          color = if (selected) Ink else Pink,
+          fontFamily = Bebas,
+          fontSize = 18.sp,
+          modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 10.dp),
+        )
       }
       if (chevron) {
         Icon(painterResource(R.drawable.ic_chevron_right), null, tint = text, modifier = Modifier.size(26.dp))
@@ -935,6 +980,7 @@ internal fun PlaceCallout(
   away: String?,
   mission: Mission,
   trip: Route?,
+  goLabel: String = "Set destination",
   onGo: () -> Unit,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
@@ -995,7 +1041,7 @@ internal fun PlaceCallout(
     )
     trip?.let { TrafficNote(it, null, Modifier.padding(horizontal = 12.dp)) }
     Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.End) {
-      Prompt("Set destination", filled = true, onClick = onGo) {
+      Prompt(goLabel, filled = true, onClick = onGo) {
         Icon(painterResource(R.drawable.ic_navigation), null, tint = Color.White, modifier = Modifier.size(16.dp))
       }
     }
@@ -1027,6 +1073,46 @@ private fun SwatchRow(title: String, picked: String?, onPick: (String?) -> Unit)
         contentAlignment = Alignment.Center,
       ) {
         if (hex == null) Text("A", color = Ink, fontFamily = Bebas, fontSize = 18.sp)
+      }
+    }
+  }
+}
+
+/** Asks before a place becomes Home or Work. */
+@Composable
+private fun ConfirmFavoriteCard(kind: Favorite, place: Place, state: AppState) {
+  Column(
+    Modifier.fillMaxWidth()
+      .clip(RoundedCornerShape(4.dp))
+      .background(Color(0xF01C2030))
+      .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(size.width, 4.dp.toPx())) }
+      .padding(top = 4.dp)
+  ) {
+    Text(
+      "SET AS ${kind.label.uppercase()}?",
+      color = Color.White,
+      fontFamily = Bebas,
+      fontSize = 34.sp,
+      modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
+    )
+    Text(place.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp))
+    if (place.detail.isNotBlank()) {
+      Text(place.detail, color = Mute, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
+    }
+    state.favorites[kind]?.let {
+      Text("Replaces ${it.name}", color = Color(0xFFFFB347), fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp))
+    }
+    Row(
+      Modifier.fillMaxWidth().padding(10.dp),
+      horizontalArrangement = Arrangement.End,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Prompt("Back", filled = false, onClick = state::dropCandidate) {
+        Text("✕", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+      }
+      Spacer(Modifier.width(14.dp))
+      Prompt("Save ${kind.label}", filled = true, onClick = state::confirmPick) {
+        Text("✓", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
       }
     }
   }

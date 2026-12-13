@@ -125,9 +125,16 @@ fun GlowMapLayer(
       }
       // a tap on a place on the map shows the route there
       m.addOnMapClickListener { tapped ->
-        if (state.navigating) return@addOnMapClickListener false
         val p = m.projection.toScreenLocation(tapped)
         val box = RectF(p.x - 28, p.y - 28, p.x + 28, p.y + 28)
+        // trouble on the road says what it is, even while driving
+        m.queryRenderedFeatures(box, "incident-pin").firstOrNull()?.let { trouble ->
+          val kind = runCatching { IncidentKind.valueOf(trouble.getStringProperty("kind")) }.getOrNull()
+          val text = runCatching { trouble.getStringProperty("text") }.getOrNull().orEmpty()
+          state.say(listOfNotNull(kind?.let(::incidentQuip), text.ifBlank { null }).joinToString("\n"))
+          return@addOnMapClickListener true
+        }
+        if (state.navigating) return@addOnMapClickListener false
         val feature =
           m.queryRenderedFeatures(box, "poi-pin", "poi-dot", "poi-glow", "poi-label").firstOrNull()
             ?: return@addOnMapClickListener false
@@ -157,8 +164,13 @@ fun GlowMapLayer(
     val s = style ?: return@LaunchedEffect
     val line = state.routeLine ?: state.route?.points.orEmpty()
     s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(lineJson(line))
+    s.getSourceAs<GeoJsonSource>("jams")?.setGeoJson(jamsJson(if (state.route != null) state.route else null))
     // the destination is drawn as a mission marker on top of the map instead
     s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(null))
+  }
+
+  LaunchedEffect(style, state.incidents) {
+    style?.getSourceAs<GeoJsonSource>("incidents")?.setGeoJson(incidentsJson(state.incidents))
   }
 
   // the nearby lists start from the places in the map tiles already loaded

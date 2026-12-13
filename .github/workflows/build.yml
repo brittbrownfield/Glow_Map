@@ -50,11 +50,16 @@ jobs:
       - name: Build signed APK
         env:
           GLOW_KEY_PASSWORD: ${{ secrets.GLOW_KEY_PASSWORD }}
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: |
           set -o pipefail
+          if [ -z "$TOMTOM_API_KEY" ]; then
+            echo "::warning::No TOMTOM_API_KEY secret, so this build has no live traffic."
+          fi
           gradle :app:assembleRelease \
             -Pglow.versionCode=$GITHUB_RUN_NUMBER \
             -Pglow.versionName="glow-${GITHUB_RUN_NUMBER}" \
+            -Pglow.tomtomKey="$TOMTOM_API_KEY" \
             -Pandroid.injected.signing.store.file="$PWD/glow-signing/glow-map.keystore" \
             -Pandroid.injected.signing.store.password="$GLOW_KEY_PASSWORD" \
             -Pandroid.injected.signing.key.alias=glow \

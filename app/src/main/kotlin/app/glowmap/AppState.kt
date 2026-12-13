@@ -212,6 +212,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     if (new.hasBearing() && new.hasSpeed() && new.speed > 2F) heading = new.bearing.toDouble()
     if (firstFix) updateTheme()
     if (navigating) guide(new)
+    refreshIncidents(new)
     checkSpeedLimit(new)
   }
 
@@ -437,10 +438,73 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     destination = place
     scope.launch {
       try {
-        useRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
+        useRoute(routeTo(here, place))
       } catch (e: Exception) {
         message = "No route found: ${e.message}"
         destination = null
+      }
+    }
+  }
+
+  /** Shows a short note over the map. */
+  fun say(text: String) {
+    message = text
+  }
+
+  /** Live traffic and incidents around the car, when the app has a TomTom key. */
+  var incidents by mutableStateOf<List<Incident>>(emptyList())
+    private set
+
+  private var incidentsAt: Location? = null
+  private var incidentsTime = 0L
+  private var trafficCheck = 0L
+
+  /** The best route: TomTom's, timed with traffic, when there's a key; the free one otherwise. */
+  private suspend fun routeTo(here: Location, place: Place): Route {
+    if (hasTraffic) {
+      try {
+        val facing = if (here.hasBearing() && here.hasSpeed() && here.speed > 3F) here.bearing.toDouble() else null
+        return fetchTrafficRoute(here.latitude, here.longitude, place.lat, place.lon, facing)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        // the free router still gets there, just without traffic
+      }
+    }
+    return fetchRoute(here.latitude, here.longitude, place.lat, place.lon)
+  }
+
+  // incidents refresh every five minutes, or after a few miles of driving
+  private fun refreshIncidents(here: Location) {
+    if (!hasTraffic) return
+    val now = System.currentTimeMillis()
+    val moved = incidentsAt?.distanceTo(here)?.let { it > 8_000 } ?: true
+    if (!moved && now - incidentsTime < 5 * 60_000) return
+    incidentsTime = now
+    incidentsAt = here
+    scope.launch {
+      runCatching { fetchIncidents(here.latitude, here.longitude) }.onSuccess { incidents = it }
+    }
+  }
+
+  // while driving, a fresh look at traffic every few minutes; a clearly faster way takes over
+  private fun checkFaster(here: Location) {
+    if (!hasTraffic) return
+    val now = System.currentTimeMillis()
+    if (now - trafficCheck < 3 * 60_000) return
+    trafficCheck = now
+    val place = destination ?: return
+    val current = guidance?.remainingSeconds ?: return
+    scope.launch {
+      val fresh = runCatching { routeTo(here, place) }.getOrNull() ?: return@launch
+      val saves = current - fresh.duration
+      if (navigating && saves > 120) {
+        useRoute(fresh)
+        spoken.clear()
+        val minutes = (saves / 60).roundToInt()
+        message = "Faster route found. Saves $minutes min."
+        speak("Found a faster route. It saves $minutes minutes.")
+        location?.let { guide(it) }
       }
     }
   }
@@ -464,7 +528,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     destination = place
     scope.launch {
       try {
-        useRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
+        useRoute(routeTo(here, place))
         start()
       } catch (e: Exception) {
         message = "No route found: ${e.message}"
@@ -532,6 +596,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   private fun guide(here: Location) {
+    if (navigating) checkFaster(here)
     val track = track ?: return
     val route = route ?: return
     val position = track.locate(here.longitude, here.latitude, lastSegment)
@@ -576,7 +641,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val place = destination ?: return
     scope.launch {
       try {
-        useRoute(fetchRoute(here.latitude, here.longitude, place.lat, place.lon))
+        useRoute(routeTo(here, place))
         spoken.clear()
         speak("Rerouting")
         guide(here)

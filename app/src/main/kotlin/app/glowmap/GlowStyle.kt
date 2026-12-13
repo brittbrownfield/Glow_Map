@@ -65,6 +65,19 @@ fun glowStyleJson(theme: MapTheme): String {
       """["restaurant","fast_food","cafe","bar","beer","ice_cream"],"#ff5c8a",""" +
       """["shop","grocery","clothing_store","alcohol_shop"],"#4fd1ff","parking","#7c9cff","#c9b6ff"]"""
   val font = """["Noto Sans Regular"]"""
+  // slow roads glow amber, jammed ones red; free-flowing roads stay as they are
+  val jamColor = """["step",["get","level"],"#ffb347",2,"#ff8a3d",3,"#ff2d55"]"""
+  val flowColor = """["step",["coalesce",["get","traffic_level"],1],"#ff2d55",0.4,"#ffb347",0.75,"rgba(0,0,0,0)"]"""
+  val flowFilter = """["<",["coalesce",["get","traffic_level"],1],0.75]"""
+  val trafficSource =
+    if (hasTraffic) """,
+    "traffic": {"type": "vector", "tiles": ["${trafficTilesUrl()}"], "minzoom": 10, "maxzoom": 16}""" else ""
+  val trafficLayers =
+    if (hasTraffic) {
+      """    {"id":"traffic-glow","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,4,16,14],"line-blur":6,"line-opacity":0.55}},
+    {"id":"traffic-line","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,1.2,16,4]}},
+"""
+    } else ""
   return """
 {
   "version": 8,
@@ -72,7 +85,9 @@ fun glowStyleJson(theme: MapTheme): String {
   "sources": {
     "omt": {"type": "vector", "url": "https://tiles.openfreemap.org/planet"},
     "route": {"type": "geojson", "data": $emptyLines},
-    "dest": {"type": "geojson", "data": $emptyLines}
+    "dest": {"type": "geojson", "data": $emptyLines},
+    "jams": {"type": "geojson", "data": $emptyLines},
+    "incidents": {"type": "geojson", "data": $emptyLines}$trafficSource
   },
   "layers": [
     {"id":"bg","type":"background","paint":{"background-color":"${p.land}"}},
@@ -97,10 +112,13 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"poi-dot","type":"circle","source":"omt","source-layer":"poi","minzoom":16,"filter":["all",["has","name"],["!",${pinFilter()}]],"paint":{"circle-radius":4,"circle-color":"#ffffff","circle-stroke-color":$poiColor,"circle-stroke-width":2.5}},
     {"id":"poi-label","type":"symbol","source":"omt","source-layer":"poi","minzoom":16,"filter":["all",["has","name"],["!",${pinFilter()}]],"layout":{"text-field":["get","name"],"text-font":$font,"text-size":12,"text-offset":[0,1.1],"text-anchor":"top","text-max-width":8,"text-optional":true},"paint":{"text-color":"${p.label}","text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
     {"id":"poi-pin","type":"symbol","source":"omt","source-layer":"poi","minzoom":14,"filter":["all",["has","name"],${pinFilter()}],"layout":{"icon-image":${pinImageExpression()},"icon-anchor":"bottom","icon-size":["interpolate",["linear"],["zoom"],14,0.7,17,1],"symbol-sort-key":["get","rank"],"text-field":["step",["zoom"],"",16,["get","name"]],"text-font":$font,"text-size":11,"text-anchor":"top","text-offset":[0,0.2],"text-max-width":8,"text-optional":true},"paint":{"text-color":"${p.label}","text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
+$trafficLayers    {"id":"incident-pin","type":"symbol","source":"incidents","layout":{"icon-image":["get","pin"],"icon-anchor":"bottom","icon-allow-overlap":true,"icon-size":["interpolate",["linear"],["zoom"],10,0.7,15,1]}},
     {"id":"route-halo","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":56,"line-blur":40,"line-opacity":${0.35 + 0.45 * p.glow}}},
     {"id":"route-edge","type":"line","source":"route",$round,"paint":{"line-color":"#ffffff","line-width":24,"line-opacity":${0.35 + 0.4 * (1 - p.glow)}}},
     {"id":"route","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":18}},
     {"id":"route-core","type":"line","source":"route",$round,"paint":{"line-color":"#ffd0f2","line-width":5,"line-opacity":0.8}},
+    {"id":"jam-glow","type":"line","source":"jams",$round,"paint":{"line-color":$jamColor,"line-width":16,"line-blur":10,"line-opacity":0.7}},
+    {"id":"jam","type":"line","source":"jams",$round,"paint":{"line-color":$jamColor,"line-width":7}},
     {"id":"dest-halo","type":"circle","source":"dest","paint":{"circle-radius":22,"circle-color":"${p.route}","circle-blur":1,"circle-opacity":0.8}},
     {"id":"dest","type":"circle","source":"dest","paint":{"circle-radius":8,"circle-color":"#ffffff","circle-stroke-color":"${p.route}","circle-stroke-width":4}}
   ]

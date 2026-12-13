@@ -37,6 +37,10 @@ data class Route(
   val distance: Double,
   val duration: Double,
   val steps: List<Step>,
+  /** How much longer than an empty road the trip takes, from live traffic; 0 without it. */
+  val trafficDelay: Double = 0.0,
+  /** Slow stretches along the way. */
+  val jams: List<Jam> = emptyList(),
 )
 
 private const val USER_AGENT = "GlowMap/1.0 (personal navigation app)"

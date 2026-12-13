@@ -104,7 +104,8 @@ private fun drawPin(context: Context, pin: Pin): Bitmap {
 
 /** Adds every pin image to a map style before it loads. */
 fun Style.Builder.withPins(context: Context): Style.Builder {
-  val images = cache ?: (pins + chargingPin).associate { it.id to drawPin(context, it) }.also { cache = it }
+  val trouble = IncidentKind.entries.map { Pin(it.pin, emptyList(), it.icon, it.color.argb()) }
+  val images = cache ?: (pins + chargingPin + trouble).associate { it.id to drawPin(context, it) }.also { cache = it }
   images.forEach { (id, bitmap) -> withImage(id, bitmap) }
   return this
 }

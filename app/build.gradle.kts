@@ -14,6 +14,9 @@ android {
     targetSdk = 35
     versionCode = (project.findProperty("glow.versionCode") as String?)?.toInt() ?: 1
     versionName = (project.findProperty("glow.versionName") as String?) ?: "dev"
+    // the TomTom key for live traffic comes from the build, never from the code
+    val tomtomKey = (project.findProperty("glow.tomtomKey") as String?).orEmpty().filter { it.isLetterOrDigit() }
+    buildConfigField("String", "TOMTOM_KEY", "\"$tomtomKey\"")
   }
 
   buildTypes {
@@ -33,6 +36,7 @@ android {
 
   buildFeatures {
     compose = true
+    buildConfig = true
   }
 }
 

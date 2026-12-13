@@ -215,19 +215,40 @@ fun GlowMapLayer(
     }
   }
 
+  // where the map was looking before a preview, to go back to if it's cancelled
+  var before by remember { mutableStateOf<CameraPosition?>(null) }
+
   // a new route shows whole, from above
   LaunchedEffect(map, state.route, state.navigating) {
     val m = map ?: return@LaunchedEffect
     val route = state.route ?: return@LaunchedEffect
-    if (state.navigating || route.points.size < 2) return@LaunchedEffect
+    if (state.navigating) {
+      before = null
+      return@LaunchedEffect
+    }
+    if (route.points.size < 2) return@LaunchedEffect
+    if (before == null) before = m.cameraPosition
     state.following = false
     val bounds = LatLngBounds.Builder().includes(route.points.map { LatLng(it[1], it[0]) }).build()
     val h = mapView.height
     val w = mapView.width
-    m.easeCamera(
-      CameraUpdateFactory.newLatLngBounds(bounds, w / 8, h / 5, w / 8, h * 2 / 5),
-      1200,
-    )
+    // fitted flat and facing north: a tilted camera overshoots and zooms far out
+    val fit =
+      m.getCameraForLatLngBounds(bounds, intArrayOf(w / 8, h / 5, w / 8, h * 2 / 5), 0.0, 0.0)
+        ?: return@LaunchedEffect
+    val position =
+      CameraPosition.Builder().target(fit.target).zoom(fit.zoom.coerceAtMost(17.0)).bearing(0.0).tilt(0.0)
+        .padding(0.0, 0.0, 0.0, 0.0).build()
+    m.easeCamera(CameraUpdateFactory.newCameraPosition(position), 1200)
+  }
+
+  // a cancelled preview goes back to where the map was
+  LaunchedEffect(map, state.route, state.destination) {
+    val m = map ?: return@LaunchedEffect
+    if (state.route != null || state.destination != null || state.navigating) return@LaunchedEffect
+    val back = before ?: return@LaunchedEffect
+    before = null
+    if (!state.following) m.easeCamera(CameraUpdateFactory.newCameraPosition(back), 900)
   }
 
   val location = state.location

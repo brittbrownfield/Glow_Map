@@ -220,7 +220,7 @@ fun GlowApp(state: AppState) {
       when {
         state.navigating && guidance != null -> TripBar(guidance, state.route, state.trafficError, onEnd = state::stop)
         state.destination != null && !state.navigating ->
-          PreviewCard(state, onStart = state::start, onCancel = state::stop)
+          PreviewCard(state, onStart = state::start, onCancel = state::cancelPreview)
         else -> Unit
       }
     }

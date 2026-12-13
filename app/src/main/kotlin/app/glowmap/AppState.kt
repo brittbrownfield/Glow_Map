@@ -490,6 +490,15 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     searching = false
   }
 
+  private var followBeforePreview = true
+
+  /** Drops a previewed route, leaving the map where it was looking. */
+  fun cancelPreview() {
+    val back = followBeforePreview
+    stop()
+    following = back
+  }
+
   /** Shows the route to [place] without starting it. */
   fun preview(place: Place) {
     val here = location
@@ -497,6 +506,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       message = "Waiting for your location"
       return
     }
+    if (destination == null) followBeforePreview = following
     results = emptyList()
     destination = place
     scope.launch {

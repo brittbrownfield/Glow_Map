@@ -656,7 +656,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     }
   }
 
+  /** Whether spoken directions are off; remembered between trips. */
+  var muted by mutableStateOf(prefs.getBoolean("muted", false))
+    private set
+
+  fun toggleMute() {
+    muted = !muted
+    prefs.edit().putBoolean("muted", muted).apply()
+    if (muted) tts?.stop()
+  }
+
   private fun speak(text: String) {
+    if (muted) return
     if (ttsReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, text.hashCode().toString())
   }
 

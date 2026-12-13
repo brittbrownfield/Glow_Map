@@ -200,6 +200,20 @@ fun GlowApp(state: AppState) {
         if (!state.following && state.location != null) {
           GlassButton("Recenter") { state.following = true }
         }
+        if (state.navigating) {
+          Spacer(Modifier.width(10.dp))
+          Box(
+            Modifier.size(52.dp).glass(RoundedCornerShape(26.dp)).clickable { state.toggleMute() },
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              painterResource(if (state.muted) R.drawable.ic_volume_off else R.drawable.ic_volume_up),
+              contentDescription = if (state.muted) "Turn voice on" else "Mute voice",
+              tint = if (state.muted) Color(0xFFFF4D6D) else Color.White,
+              modifier = Modifier.size(26.dp),
+            )
+          }
+        }
       }
       state.message?.let { Text(it, color = Color.White, modifier = Modifier.glass().padding(14.dp)) }
       val guidance = state.guidance

@@ -299,7 +299,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         val array = org.json.JSONArray(raw)
         (0 until array.length()).map { i ->
           val o = array.getJSONObject(i)
-          Place(o.getString("name"), o.optString("detail"), o.getDouble("lat"), o.getDouble("lon"))
+          Place(o.getString("name"), o.optString("detail"), o.getDouble("lat"), o.getDouble("lon"), o.optString("kind"))
         }
       }
       .getOrDefault(emptyList())
@@ -320,6 +320,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
           .put("detail", it.detail)
           .put("lat", it.lat)
           .put("lon", it.lon)
+          .put("kind", it.kind)
       )
     }
     prefs.edit().putString("recents", array.toString()).apply()

@@ -1,7 +1,26 @@
 package app.glowmap
 
 import android.graphics.RectF
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
@@ -110,11 +129,9 @@ fun GlowMapLayer(
             ?: return@addOnMapClickListener false
         val point = feature.geometry() as? Point ?: return@addOnMapClickListener false
         val name = runCatching { feature.getStringProperty("name") }.getOrNull() ?: "Place"
-        val kind =
-          runCatching { feature.getStringProperty("class") }.getOrNull()?.replace('_', ' ')
-            ?.replaceFirstChar { it.uppercase() }
-            .orEmpty()
-        state.preview(Place(name, kind, point.latitude(), point.longitude()))
+        val kind = runCatching { feature.getStringProperty("class") }.getOrNull().orEmpty()
+        val label = kind.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        state.preview(Place(name, label, point.latitude(), point.longitude(), kind))
         true
       }
       m.cameraPosition = CameraPosition.Builder().target(LatLng(39.5, -98.35)).zoom(3.5).build()
@@ -133,7 +150,8 @@ fun GlowMapLayer(
     val s = style ?: return@LaunchedEffect
     val line = state.routeLine ?: state.route?.points.orEmpty()
     s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(lineJson(line))
-    s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(state.destination.takeIf { state.route != null }))
+    // the destination is drawn as a mission marker on top of the map instead
+    s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(null))
   }
 
   // a new route shows whole, from above
@@ -172,6 +190,22 @@ fun GlowMapLayer(
   Box(modifier) {
     AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
     val m = map
+    val dest = state.destination
+    if (m != null && dest != null) {
+      val spot = remember(cameraTick, dest) { m.projection.toScreenLocation(LatLng(dest.lat, dest.lon)) }
+      val mission = remember(dest, state.favorites) { missionFor(dest, state.favorites) }
+      val away =
+        location?.let {
+          formatDistance(distance(doubleArrayOf(it.longitude, it.latitude), doubleArrayOf(dest.lon, dest.lat)))
+        }
+      val half = with(LocalDensity.current) { 48.dp.toPx() }
+      val top = with(LocalDensity.current) { 32.dp.toPx() }
+      MissionMarker(
+        mission,
+        away,
+        Modifier.offset { IntOffset((spot.x - half).roundToInt(), (spot.y - top).roundToInt()) },
+      )
+    }
     if (m != null && location != null) {
       val point =
         remember(cameraTick, location) {
@@ -211,6 +245,46 @@ fun CarMarker(color: Color, rotation: Float, modifier: Modifier = Modifier) {
           close()
         }
       drawPath(arrow, Color.White)
+    }
+  }
+}
+
+/** The destination, game style: a badge with pulsing rings, and how far away it is. */
+@Composable
+fun MissionMarker(mission: Mission, away: String?, modifier: Modifier = Modifier) {
+  val color = Color(mission.color)
+  val pulse by
+    rememberInfiniteTransition(label = "pulse")
+      .animateFloat(0F, 1F, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "pulse")
+  Column(modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+      Canvas(Modifier.matchParentSize()) {
+        val r = size.minDimension / 2
+        drawCircle(color.copy(alpha = 0.35F * (1 - pulse)), radius = r * (0.55F + 0.45F * pulse))
+        // the (( )) signal arcs either side of the badge
+        val ring = Stroke(width = r * 0.09F)
+        listOf(0.74F, 0.92F).forEach { k ->
+          val box = androidx.compose.ui.geometry.Size(r * 2 * k, r * 2 * k)
+          val corner = Offset(r - r * k, r - r * k)
+          drawArc(Color.White.copy(alpha = 0.9F), 145F, 70F, false, corner, box, style = ring)
+          drawArc(Color.White.copy(alpha = 0.9F), -35F, 70F, false, corner, box, style = ring)
+        }
+      }
+      Box(
+        Modifier.size(34.dp).clip(CircleShape).background(color).border(2.dp, Color(0xFF14121F), CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(painterResource(mission.icon), null, tint = Color(0xFF14121F), modifier = Modifier.size(20.dp))
+      }
+    }
+    if (away != null) {
+      Text(
+        away,
+        color = Color.White,
+        fontFamily = Bebas,
+        fontSize = 20.sp,
+        style = TextStyle(shadow = Shadow(Color.Black, Offset(0F, 2F), 8F)),
+      )
     }
   }
 }

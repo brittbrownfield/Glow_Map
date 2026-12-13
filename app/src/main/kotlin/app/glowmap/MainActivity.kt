@@ -5,6 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -331,18 +337,53 @@ private fun TripBar(guidance: Guidance, onEnd: () -> Unit) {
   }
 }
 
+/** The destination as a mission card: a pink top edge, a big title and a line of banter. */
 @Composable
 private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Unit) {
   val place = state.destination ?: return
   val route = state.route
-  Column(Modifier.fillMaxWidth().glass().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text(place.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+  val mission = remember(place, state.favorites) { missionFor(place, state.favorites) }
+  Column(
+    Modifier.fillMaxWidth()
+      .clip(RoundedCornerShape(4.dp))
+      .background(Color(0xF01C2030))
+      .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(size.width, 4.dp.toPx())) }
+      .padding(top = 4.dp)
+  ) {
+    Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+      Box(
+        Modifier.size(46.dp).clip(RoundedCornerShape(4.dp)).background(Color(mission.color)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(painterResource(mission.icon), null, tint = Ink, modifier = Modifier.size(28.dp))
+      }
+      Spacer(Modifier.width(12.dp))
+      Text(
+        mission.title.uppercase(),
+        color = Color.White,
+        fontFamily = Bebas,
+        fontSize = 34.sp,
+        lineHeight = 34.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
     Text(
-      if (route == null) "Finding the route…" else "${formatDuration(route.duration)} · ${formatDistance(route.distance)}",
-      color = Mute,
-      fontSize = 15.sp,
+      mission.line,
+      color = Color.White.copy(alpha = 0.92F),
+      fontSize = 17.sp,
+      lineHeight = 23.sp,
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    val trip =
+      if (route == null) {
+        "Plotting the route…"
+      } else {
+        val arrival = LocalTime.now().plusSeconds(route.duration.toLong())
+        "${formatDistance(route.distance)} · ${formatDuration(route.duration)} · arrive ${arrival.format(DateTimeFormatter.ofPattern("h:mm a"))}"
+      }
+    Text(trip.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
+    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
       Favorite.entries.forEach { kind ->
         val saved =
           state.favorites[kind]?.let {
@@ -351,23 +392,24 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
         Text(
           if (saved) "★ ${kind.label}" else "Save as ${kind.label}",
           color = if (saved) Pink else Mute,
-          fontSize = 14.sp,
+          fontSize = 13.sp,
           fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.clickable(enabled = !saved) { state.saveFavorite(kind, place) }.padding(vertical = 6.dp),
+          modifier = Modifier.clickable(enabled = !saved) { state.saveFavorite(kind, place) }.padding(vertical = 8.dp),
         )
       }
     }
-    Spacer(Modifier.size(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      GlassButton("Cancel", onClick = onCancel)
+    Row(
+      Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+      horizontalArrangement = Arrangement.End,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Prompt("Abort", filled = false, onClick = onCancel) {
+        Text("✕", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+      }
       if (route != null) {
-        Box(
-          Modifier.clip(RoundedCornerShape(24.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFFFF6FE0), Pink)))
-            .clickable(onClick = onStart)
-            .padding(horizontal = 34.dp, vertical = 12.dp)
-        ) {
-          Text("Start", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Spacer(Modifier.width(14.dp))
+        Prompt("Start mission", filled = true, onClick = onStart) {
+          Icon(painterResource(R.drawable.ic_navigation), null, tint = Color.White, modifier = Modifier.size(16.dp))
         }
       }
     }
@@ -543,7 +585,8 @@ private fun TurnArrow(
 
 private val Ink = Color(0xFF14121F)
 
-private enum class MenuSection(val title: String) { Places("Places"), Nearby("Nearby"), Map("Map") }
+/** A tall, narrow headline face, like a game's menus. */
+val Bebas = FontFamily(Font(R.font.bebas_neue))
 
 /** Three bars, the way into the side menu. */
 @Composable
@@ -564,125 +607,113 @@ private fun MenuButton(onClick: () -> Unit) {
   }
 }
 
-/** The rail icons: a pin for places, a radar for nearby, a half sun for the map look. */
-@Composable
-private fun SectionIcon(section: MenuSection, color: Color, modifier: Modifier = Modifier) {
-  Canvas(modifier) {
-    val w = size.width
-    val line = Stroke(w * 0.09F, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    when (section) {
-      MenuSection.Places -> {
-        val pin =
-          Path().apply {
-            moveTo(w * 0.5F, w * 0.95F)
-            cubicTo(w * 0.15F, w * 0.55F, w * 0.12F, w * 0.4F, w * 0.12F, w * 0.4F)
-            cubicTo(w * 0.12F, w * 0.15F, w * 0.3F, w * 0.04F, w * 0.5F, w * 0.04F)
-            cubicTo(w * 0.7F, w * 0.04F, w * 0.88F, w * 0.15F, w * 0.88F, w * 0.4F)
-            cubicTo(w * 0.88F, w * 0.4F, w * 0.85F, w * 0.55F, w * 0.5F, w * 0.95F)
-            close()
-          }
-        drawPath(pin, color, style = line)
-        drawCircle(color, w * 0.12F, Offset(w * 0.5F, w * 0.4F))
-      }
-      MenuSection.Nearby -> {
-        drawCircle(color, w * 0.42F, style = line)
-        drawCircle(color, w * 0.24F, style = line)
-        drawCircle(color, w * 0.08F)
-      }
-      MenuSection.Map -> {
-        drawCircle(color, w * 0.42F, style = line)
-        drawArc(color, 90F, 180F, true, Offset(w * 0.08F, w * 0.08F), androidx.compose.ui.geometry.Size(w * 0.84F, w * 0.84F))
-      }
-    }
-  }
+/** A spot on the menu's icon rail. */
+private sealed class MenuTab(val title: String, @DrawableRes val icon: Int, val color: Color) {
+  data object Places : MenuTab("Places", R.drawable.ic_navigation, Pink)
+
+  data class Nearby(val kind: Category) : MenuTab(kind.label, kind.icon(), Color(kind.color))
+
+  data object Look : MenuTab("Map look", R.drawable.ic_palette, Color(0xFF9A7CFF))
 }
 
+private val menuTabs: List<MenuTab> = listOf(MenuTab.Places) + Category.entries.map { MenuTab.Nearby(it) } + MenuTab.Look
+
 /**
- * The menu that slides in from the left: an icon rail for the sections, and a list where the chosen
- * row lights up white, fading out to the right.
+ * The menu that slides in from the left: a title, an icon rail of places to go, and the list for
+ * the chosen icon, with the top pick lit white.
  */
 @Composable
 private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
-  var section by remember { mutableStateOf(MenuSection.Places) }
+  var tab by remember { mutableStateOf<MenuTab>(MenuTab.Places) }
   BackHandler(enabled = open, onBack = onClose)
+  LaunchedEffect(tab, open) {
+    val pick = tab
+    if (open && pick is MenuTab.Nearby && (state.category != pick.kind || state.results.isEmpty())) {
+      state.searchNearby(pick.kind)
+    }
+  }
   AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45F)).clickable(onClick = onClose))
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35F)).clickable(onClick = onClose))
   }
   AnimatedVisibility(
     open,
     enter = slideInHorizontally { -it } + fadeIn(),
     exit = slideOutHorizontally { -it } + fadeOut(),
   ) {
-    Row(
-      Modifier.fillMaxHeight().width(340.dp)
-        .background(Brush.horizontalGradient(listOf(Color(0xF7080912), Color(0xEE0E101E))))
-        .drawBehind {
-          // a thin neon edge on the open side
-          drawLine(
-            Brush.verticalGradient(listOf(Color.Transparent, Pink.copy(alpha = 0.8F), Color.Transparent)),
-            Offset(size.width, 0F),
-            Offset(size.width, size.height),
-            2.dp.toPx(),
-          )
-        }
+    Column(
+      Modifier.fillMaxHeight()
+        .widthIn(max = 420.dp)
+        .fillMaxWidth(0.9F)
+        .background(Brush.horizontalGradient(listOf(Color(0xF5161A28), Color(0xE81D2335))))
         // taps inside the panel stay inside it
         .pointerInput(Unit) { detectTapGestures {} }
         .statusBarsPadding()
         .navigationBarsPadding()
     ) {
-      Column(
-        Modifier.width(66.dp).fillMaxHeight().padding(top = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        MenuSection.entries.forEach { item ->
-          val selected = item == section
-          Box(
-            Modifier.size(50.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(if (selected) Color.White.copy(alpha = 0.12F) else Color.Transparent)
-              .drawBehind {
-                if (selected) {
-                  drawLine(Pink, Offset(0F, size.height * 0.2F), Offset(0F, size.height * 0.8F), 3.dp.toPx(), StrokeCap.Round)
-                }
+      Text(
+        tab.title.uppercase(),
+        color = Color.White,
+        fontFamily = Bebas,
+        fontSize = 46.sp,
+        maxLines = 1,
+        modifier = Modifier.padding(start = 26.dp, top = 22.dp, bottom = 10.dp),
+      )
+      Row(Modifier.fillMaxSize()) {
+        Column(
+          Modifier.width(72.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          menuTabs.forEach { item ->
+            val selected = item == tab
+            Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+              Box(
+                Modifier.padding(start = 12.dp).width(4.dp).height(40.dp)
+                  .background(if (selected) item.color else Color.Transparent)
+              )
+              Box(
+                Modifier.padding(start = 4.dp).size(46.dp)
+                  .clip(RoundedCornerShape(6.dp))
+                  .background(if (selected) Color.White.copy(alpha = 0.16F) else Color.Transparent)
+                  .clickable { tab = item },
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  painterResource(item.icon),
+                  contentDescription = item.title,
+                  tint = if (selected) Color.White else Color.White.copy(alpha = 0.78F),
+                  modifier = Modifier.size(28.dp),
+                )
               }
-              .clickable { section = item },
-            contentAlignment = Alignment.Center,
-          ) {
-            SectionIcon(item, if (selected) Pink else Mute, Modifier.size(24.dp))
+            }
           }
         }
-      }
-      Box(Modifier.width(1.dp).fillMaxHeight().background(GlassEdge))
-      Column(Modifier.weight(1F).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 18.dp)) {
-        Text(
-          section.title.uppercase(),
-          color = Color.White,
-          fontSize = 26.sp,
-          fontWeight = FontWeight.Black,
-          letterSpacing = 3.sp,
-          modifier = Modifier.padding(start = 20.dp, bottom = 14.dp),
-        )
-        when (section) {
-          MenuSection.Places -> PlacesList(state, onClose)
-          MenuSection.Nearby -> NearbyList(state, onClose)
-          MenuSection.Map -> MapList(state)
+        Column(Modifier.weight(1F).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 14.dp, bottom = 24.dp)) {
+          when (val pick = tab) {
+            MenuTab.Places -> PlacesList(state, onClose)
+            is MenuTab.Nearby -> NearbyList(state, pick.kind, onClose)
+            MenuTab.Look -> LookList(state)
+          }
         }
       }
     }
   }
 }
 
+private fun AppState.awayText(place: Place): String? =
+  location?.let { formatDistance(distance(doubleArrayOf(it.longitude, it.latitude), doubleArrayOf(place.lon, place.lat))) }
+
 @Composable
 private fun PlacesList(state: AppState, onClose: () -> Unit) {
-  Favorite.entries.forEach { kind ->
+  Favorite.entries.forEachIndexed { i, kind ->
     val place = state.favorites[kind]
     MenuRow(
-      badge = kind.label.take(1),
-      badgeColor = if (kind == Favorite.Home) Color(0xFF4FD1FF) else Color(0xFFFFB347),
-      label = kind.label,
-      detail = place?.name ?: "Not set yet: open a place, then Save as ${kind.label}",
-      selected = false,
+      icon = if (kind == Favorite.Home) R.drawable.ic_home else R.drawable.ic_work,
+      color = if (kind == Favorite.Home) Color(0xFF4FD1FF) else Color(0xFFFFB347),
+      label = if (place == null) kind.label else "Head ${if (kind == Favorite.Home) "home" else "to work"}",
+      detail = place?.let { listOfNotNull(state.awayText(it), it.name).joinToString(" · ") }
+        ?: "Not set yet: open a place, then Save as ${kind.label}",
+      selected = i == 0 && place != null,
+      chevron = place != null,
     ) {
       if (place != null) onClose()
       state.goFavorite(kind)
@@ -691,7 +722,15 @@ private fun PlacesList(state: AppState, onClose: () -> Unit) {
   if (state.recents.isNotEmpty()) {
     MenuHeader("Recent")
     state.recents.forEach { place ->
-      MenuRow(badge = "↺", badgeColor = Mute, label = place.name, detail = place.detail, selected = false) {
+      val kind = place.category()
+      MenuRow(
+        icon = kind?.icon() ?: R.drawable.ic_history,
+        color = kind?.let { Color(it.color) } ?: Color(0xFFB9B4CF),
+        label = place.name,
+        detail = listOfNotNull(state.awayText(place), place.detail.ifBlank { null }).joinToString(" · "),
+        selected = false,
+        chevron = true,
+      ) {
         onClose()
         state.preview(place)
       }
@@ -700,24 +739,31 @@ private fun PlacesList(state: AppState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun NearbyList(state: AppState, onClose: () -> Unit) {
-  Category.entries.forEach { kind ->
-    val selected = state.category == kind
-    MenuRow(
-      badge = if (kind == Category.Charging) "EV" else kind.label.take(1),
-      badgeColor = Color(kind.color),
-      label = kind.label,
-      detail = if (selected) "Showing on the map now" else "Closest first",
-      selected = selected,
-    ) {
-      onClose()
-      if (selected) state.clearSearch() else state.searchNearby(kind)
-    }
+private fun NearbyList(state: AppState, kind: Category, onClose: () -> Unit) {
+  val showing = state.category == kind
+  when {
+    !showing || (state.searching && state.results.isEmpty()) -> MenuNote("Scanning the area…")
+    state.results.isEmpty() -> MenuNote("Nothing turned up nearby.")
+    else ->
+      state.results.forEachIndexed { i, place ->
+        if (i == 1) MenuHeader("More nearby")
+        MenuRow(
+          icon = kind.icon(),
+          color = Color(kind.color),
+          label = place.name,
+          detail = listOfNotNull(state.awayText(place), place.detail.ifBlank { null }).joinToString(" · "),
+          selected = i == 0,
+          chevron = true,
+        ) {
+          onClose()
+          state.preview(place)
+        }
+      }
   }
 }
 
 @Composable
-private fun MapList(state: AppState) {
+private fun LookList(state: AppState) {
   ThemeChoice.entries.forEach { choice ->
     val (color, detail) =
       when (choice) {
@@ -727,8 +773,8 @@ private fun MapList(state: AppState) {
         ThemeChoice.Night -> Color(0xFF9A7CFF) to "Neon city lights"
       }
     MenuRow(
-      badge = choice.name.take(1),
-      badgeColor = color,
+      icon = R.drawable.ic_palette,
+      color = color,
       label = choice.name,
       detail = detail,
       selected = state.themeChoice == choice,
@@ -742,60 +788,95 @@ private fun MapList(state: AppState) {
 private fun MenuHeader(text: String) {
   Text(
     text.uppercase(),
-    color = Mute,
-    fontSize = 12.sp,
-    fontWeight = FontWeight.Bold,
-    letterSpacing = 2.sp,
-    modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 6.dp),
+    color = Color.White,
+    fontFamily = Bebas,
+    fontSize = 28.sp,
+    modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 2.dp),
   )
 }
 
-/** One menu line: a glowing round badge, a name and a hint, lit white when chosen. */
+@Composable
+private fun MenuNote(text: String) {
+  Text(text, color = Mute, fontSize = 15.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp))
+}
+
+/** One menu line: a round colored badge, a name and a hint, lit white when it's the top pick. */
 @Composable
 private fun MenuRow(
-  badge: String,
-  badgeColor: Color,
+  @DrawableRes icon: Int,
+  color: Color,
   label: String,
   detail: String,
   selected: Boolean,
+  chevron: Boolean = false,
   onClick: () -> Unit,
 ) {
   val text = if (selected) Ink else Color.White
+  Column {
+    Row(
+      Modifier.fillMaxWidth()
+        .height(62.dp)
+        .clip(RoundedCornerShape(3.dp))
+        .background(
+          if (selected) {
+            Brush.horizontalGradient(listOf(Color.White, Color.White.copy(alpha = 0.93F), Color(0xC0A9AEBD)))
+          } else {
+            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+          }
+        )
+        .clickable(onClick = onClick)
+        .padding(horizontal = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        Modifier.size(32.dp).clip(CircleShape).background(color).border(1.5.dp, Ink, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(painterResource(icon), null, tint = Ink, modifier = Modifier.size(18.dp))
+      }
+      Spacer(Modifier.width(12.dp))
+      Column(Modifier.weight(1F)) {
+        Text(label, color = text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (detail.isNotBlank()) {
+          Text(
+            detail,
+            color = if (selected) Ink.copy(alpha = 0.65F) else Mute,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      if (chevron) {
+        Icon(painterResource(R.drawable.ic_chevron_right), null, tint = text, modifier = Modifier.size(26.dp))
+      }
+    }
+    if (!selected) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08F)))
+  }
+}
+
+/** A game prompt: a big word and a round button glyph. */
+@Composable
+private fun Prompt(label: String, filled: Boolean, onClick: () -> Unit, glyph: @Composable () -> Unit) {
   Row(
-    Modifier.fillMaxWidth()
-      .height(62.dp)
-      .background(
-        if (selected) Brush.horizontalGradient(listOf(Color.White, Color.White.copy(alpha = 0.75F), Color.Transparent))
-        else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-      )
-      .clickable(onClick = onClick)
-      .padding(horizontal = 16.dp),
+    Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    Text(
+      label.uppercase(),
+      color = Color.White,
+      fontFamily = Bebas,
+      fontSize = 26.sp,
+      style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(0F, 2F), 6F)),
+    )
+    Spacer(Modifier.width(8.dp))
     Box(
-      Modifier.size(38.dp)
-        .drawBehind {
-          drawCircle(Brush.radialGradient(listOf(badgeColor.copy(alpha = 0.45F), Color.Transparent)), size.minDimension * 0.75F)
-        }
-        .clip(CircleShape)
-        .background(if (selected) Ink else Color(0xFF15172A))
-        .border(2.dp, badgeColor, CircleShape),
+      Modifier.size(30.dp).clip(CircleShape)
+        .background(if (filled) Pink else Color.Transparent)
+        .border(2.dp, Color.White, CircleShape),
       contentAlignment = Alignment.Center,
     ) {
-      Text(badge, color = badgeColor, fontSize = if (badge.length > 1) 12.sp else 16.sp, fontWeight = FontWeight.Black)
-    }
-    Spacer(Modifier.width(14.dp))
-    Column(Modifier.weight(1F)) {
-      Text(label, color = text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      if (detail.isNotBlank()) {
-        Text(
-          detail,
-          color = if (selected) Ink.copy(alpha = 0.7F) else Mute,
-          fontSize = 12.sp,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+      glyph()
     }
   }
 }

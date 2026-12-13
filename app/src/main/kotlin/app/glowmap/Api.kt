@@ -15,6 +15,8 @@ data class Place(
   val detail: String,
   val lat: Double,
   val lon: Double,
+  /** What sort of place: a [Category] name, or an OpenStreetMap class like "fuel". */
+  val kind: String = "",
 )
 
 /** One lane at a turn: the ways it goes, and whether it leads along the route. */
@@ -132,7 +134,7 @@ private suspend fun overpass(category: Category, lat: Double, lon: Double, radiu
       listOf(tags.optString("addr:housenumber"), tags.optString("addr:street"))
         .filter { it.isNotBlank() }
         .joinToString(" ")
-    Place(name, street.ifBlank { tags.optString("addr:city") }, pLat, pLon)
+    Place(name, street.ifBlank { tags.optString("addr:city") }, pLat, pLon, category.name)
   }
 }
 

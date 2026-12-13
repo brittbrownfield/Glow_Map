@@ -1013,11 +1013,18 @@ internal fun PlaceCallout(
       )
       Text("✕", color = Mute, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onClose).padding(10.dp))
     }
+    Text(
+      mission.line,
+      color = Color.White,
+      fontSize = 15.sp,
+      lineHeight = 20.sp,
+      modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+    )
     val about = listOfNotNull(place.detail.ifBlank { null }, away?.takeIf { trip == null }?.let { "$it away" }).joinToString(" · ")
     if (about.isNotBlank()) {
       Text(
         about,
-        color = Color.White.copy(alpha = 0.85F),
+        color = Mute,
         fontSize = 14.sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,

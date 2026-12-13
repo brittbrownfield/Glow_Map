@@ -22,6 +22,7 @@ import app.glowmap.withPins
 import app.glowmap.routeColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -102,7 +103,8 @@ class CarMapRenderer(
 
   private fun observe(m: MapLibreMap) {
     jobs += scope.launch {
-      snapshotFlow { state.theme }
+      snapshotFlow { state.theme to app.glowmap.GlowColors.key }
+        .map { it.first }
         .collect { theme ->
           style = null
           m.setStyle(Style.Builder().fromJson(glowStyleJson(theme)).withPins(carContext)) {

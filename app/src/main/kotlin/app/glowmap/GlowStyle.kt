@@ -1,5 +1,27 @@
 package app.glowmap
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** Glow colors picked in the menu, as "#rrggbb"; null keeps the theme's own. */
+object GlowColors {
+  var route by mutableStateOf<String?>(null)
+  var border by mutableStateOf<String?>(null)
+  var lights by mutableStateOf<String?>(null)
+
+  /** Changes whenever any pick changes, so the map can restyle. */
+  val key: String
+    get() = "$route|$border|$lights"
+}
+
+/** A color halfway to white, for the bright core of a glow. */
+private fun lighter(hex: String): String {
+  val c = hex.removePrefix("#").toLong(16)
+  fun mix(shift: Int) = (((c shr shift) and 0xFF) + 255) / 2
+  return "#%02x%02x%02x".format(mix(16), mix(8), mix(0))
+}
+
 /** The three looks of the map. */
 enum class MapTheme { Day, Dusk, Night }
 
@@ -20,9 +42,32 @@ private class Palette(
   val coast: Double,
   val label: String,
   val labelHalo: String,
+  val lightGlow: String = "#ffb347",
+  val lightCore: String = "#ffe2a6",
 )
 
-private fun palette(theme: MapTheme) =
+private fun palette(theme: MapTheme): Palette {
+  val base = basePalette(theme)
+  val route = GlowColors.route
+  val border = GlowColors.border
+  val lights = GlowColors.lights
+  return Palette(
+    base.land, base.landuse, base.park, base.water,
+    waterEdge = border ?: base.waterEdge,
+    sand = base.sand, road = base.road, roadMinor = base.roadMinor,
+    building = base.building, buildingTop = base.buildingTop,
+    route = route ?: base.route,
+    glow = base.glow,
+    // a picked color shows even in looks that normally hide it
+    lights = if (lights != null) maxOf(base.lights, 0.7) else base.lights,
+    coast = if (border != null) maxOf(base.coast, 0.7) else base.coast,
+    label = base.label, labelHalo = base.labelHalo,
+    lightGlow = lights ?: base.lightGlow,
+    lightCore = lights?.let(::lighter) ?: base.lightCore,
+  )
+}
+
+private fun basePalette(theme: MapTheme) =
   when (theme) {
     MapTheme.Day ->
       Palette(
@@ -101,8 +146,8 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"coast-line","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":2.5,"line-blur":1,"line-opacity":${maxOf(p.coast, 0.5)}}},
     {"id":"minor","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","minor","service"],"paint":{"line-color":"${p.roadMinor}","line-width":["interpolate",["linear"],["zoom"],14,1.5,17,7]}},
     {"id":"major","type":"line","source":"omt","source-layer":"transportation","filter":["in","class",$major],"paint":{"line-color":"${p.road}","line-width":["interpolate",["linear"],["zoom"],10,1.5,14,3,17,14]}},
-    {"id":"lights-glow","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"#ffb347","line-width":9,"line-blur":7,"line-dasharray":[0,3.2],"line-opacity":${p.lights * 0.7}}},
-    {"id":"lights","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"#ffe2a6","line-width":3,"line-dasharray":[0,7.5],"line-opacity":${p.lights}}},
+    {"id":"lights-glow","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightGlow}","line-width":9,"line-blur":7,"line-dasharray":[0,3.2],"line-opacity":${p.lights * 0.7}}},
+    {"id":"lights","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightCore}","line-width":3,"line-dasharray":[0,7.5],"line-opacity":${p.lights}}},
     {"id":"buildings","type":"fill-extrusion","source":"omt","source-layer":"building","minzoom":13,"paint":{
       "fill-extrusion-color":["interpolate",["linear"],$height,0,"${p.building}",60,"${p.buildingTop}"],
       "fill-extrusion-height":$height,

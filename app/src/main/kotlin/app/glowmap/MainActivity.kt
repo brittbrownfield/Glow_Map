@@ -826,6 +826,9 @@ private fun LookList(state: AppState) {
       state.chooseTheme(choice)
     }
   }
+  SwatchRow("Route line", GlowColors.route) { state.setGlowColor(AppState.GlowPart.Route, it) }
+  SwatchRow("Borders", GlowColors.border) { state.setGlowColor(AppState.GlowPart.Border, it) }
+  SwatchRow("Road lights", GlowColors.lights) { state.setGlowColor(AppState.GlowPart.Lights, it) }
 }
 
 @Composable
@@ -921,6 +924,93 @@ private fun Prompt(label: String, filled: Boolean, onClick: () -> Unit, glyph: @
       contentAlignment = Alignment.Center,
     ) {
       glyph()
+    }
+  }
+}
+
+/** The little card over a tapped place: what it is, how far, and a way to go there. */
+@Composable
+internal fun PlaceCallout(
+  place: Place,
+  away: String?,
+  mission: Mission,
+  onGo: () -> Unit,
+  onClose: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier
+      .clip(RoundedCornerShape(4.dp))
+      .background(Color(0xF21C2030))
+      .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx())) }
+      .pointerInput(Unit) { detectTapGestures {} }
+      .padding(top = 3.dp)
+  ) {
+    Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+      Box(
+        Modifier.size(36.dp).clip(RoundedCornerShape(4.dp)).background(Color(mission.color)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(painterResource(mission.icon), null, tint = Ink, modifier = Modifier.size(22.dp))
+      }
+      Spacer(Modifier.width(10.dp))
+      Text(
+        place.name.uppercase(),
+        color = Color.White,
+        fontFamily = Bebas,
+        fontSize = 26.sp,
+        lineHeight = 26.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1F),
+      )
+      Text("✕", color = Mute, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onClose).padding(10.dp))
+    }
+    val about = listOfNotNull(place.detail.ifBlank { null }, away).joinToString(" · ")
+    if (about.isNotBlank()) {
+      Text(
+        about,
+        color = Color.White.copy(alpha = 0.85F),
+        fontSize = 14.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+      )
+    }
+    Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.End) {
+      Prompt("Set destination", filled = true, onClick = onGo) {
+        Icon(painterResource(R.drawable.ic_navigation), null, tint = Color.White, modifier = Modifier.size(16.dp))
+      }
+    }
+  }
+}
+
+private val swatches =
+  listOf("#ff3fd0", "#b14dff", "#3ee0ff", "#4dffa0", "#ffc94d", "#ff8a3d", "#ff3b5c", "#ffffff")
+
+/** A row of color dots; the first, striped one keeps the look's own color. */
+@Composable
+private fun SwatchRow(title: String, picked: String?, onPick: (String?) -> Unit) {
+  MenuHeader(title)
+  Row(
+    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 6.dp, top = 6.dp, bottom = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    (listOf<String?>(null) + swatches).forEach { hex ->
+      val selected = hex == picked
+      Box(
+        Modifier.size(36.dp)
+          .clip(CircleShape)
+          .background(
+            if (hex == null) Brush.sweepGradient(listOf(Pink, Color(0xFF3EE0FF), Color(0xFFFFC94D), Pink))
+            else Brush.linearGradient(listOf(Color(android.graphics.Color.parseColor(hex)), Color(android.graphics.Color.parseColor(hex))))
+          )
+          .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.25F), CircleShape)
+          .clickable { onPick(hex) },
+        contentAlignment = Alignment.Center,
+      ) {
+        if (hex == null) Text("A", color = Ink, fontFamily = Bebas, fontSize = 18.sp)
+      }
     }
   }
 }

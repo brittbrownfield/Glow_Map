@@ -148,6 +148,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private val listener = LocationListener { onLocation(it) }
 
   init {
+    loadGlowColors()
     tts =
       TextToSpeech(context) { status ->
         if (status == TextToSpeech.SUCCESS) {
@@ -490,6 +491,36 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     searching = false
   }
 
+  /** A place tapped on the map, shown in a little card before any route. */
+  var selected by mutableStateOf<Place?>(null)
+    private set
+
+  fun select(place: Place) {
+    selected = place
+  }
+
+  fun clearSelection() {
+    selected = null
+  }
+
+  /** Which part of the map a picked glow color is for. */
+  enum class GlowPart { Route, Border, Lights }
+
+  fun setGlowColor(part: GlowPart, hex: String?) {
+    when (part) {
+      GlowPart.Route -> GlowColors.route = hex
+      GlowPart.Border -> GlowColors.border = hex
+      GlowPart.Lights -> GlowColors.lights = hex
+    }
+    prefs.edit().putString("glow_${part.name.lowercase()}", hex).apply()
+  }
+
+  private fun loadGlowColors() {
+    GlowColors.route = prefs.getString("glow_route", null)
+    GlowColors.border = prefs.getString("glow_border", null)
+    GlowColors.lights = prefs.getString("glow_lights", null)
+  }
+
   private var followBeforePreview = true
 
   /** Drops a previewed route, leaving the map where it was looking. */
@@ -507,6 +538,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       return
     }
     if (destination == null) followBeforePreview = following
+    selected = null
     results = emptyList()
     destination = place
     scope.launch {

@@ -17,6 +17,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.res.painterResource
@@ -138,14 +140,18 @@ fun GlowMapLayer(
         if (state.navigating) return@addOnMapClickListener false
         val feature =
           m.queryRenderedFeatures(box, "place-pin", "poi-pin", "poi-dot", "poi-glow", "poi-label").firstOrNull()
-            ?: return@addOnMapClickListener false
+            ?: run {
+              // a tap on empty map puts the little card away
+              state.clearSelection()
+              return@addOnMapClickListener false
+            }
         val point = feature.geometry() as? Point ?: return@addOnMapClickListener false
         val name = runCatching { feature.getStringProperty("name") }.getOrNull() ?: "Place"
         // the directory's pins carry their own kind and address
         if (feature.hasProperty("pin")) {
           val kind = runCatching { feature.getStringProperty("kind") }.getOrNull().orEmpty()
           val detail = runCatching { feature.getStringProperty("detail") }.getOrNull().orEmpty()
-          state.preview(Place(name, detail, point.latitude(), point.longitude(), kind))
+          state.select(Place(name, detail, point.latitude(), point.longitude(), kind))
           return@addOnMapClickListener true
         }
         val sub = runCatching { feature.getStringProperty("subclass") }.getOrNull()
@@ -153,7 +159,7 @@ fun GlowMapLayer(
           if (sub == "charging_station") sub
           else runCatching { feature.getStringProperty("class") }.getOrNull().orEmpty()
         val label = kind.replace('_', ' ').replaceFirstChar { it.uppercase() }
-        state.preview(Place(name, label, point.latitude(), point.longitude(), kind))
+        state.select(Place(name, label, point.latitude(), point.longitude(), kind))
         true
       }
       m.cameraPosition = CameraPosition.Builder().target(LatLng(39.5, -98.35)).zoom(3.5).build()
@@ -162,7 +168,7 @@ fun GlowMapLayer(
     }
   }
 
-  LaunchedEffect(map, state.theme) {
+  LaunchedEffect(map, state.theme, GlowColors.key) {
     val m = map ?: return@LaunchedEffect
     style = null
     m.setStyle(Style.Builder().fromJson(glowStyleJson(state.theme)).withPins(context)) { style = it }
@@ -236,10 +242,19 @@ fun GlowMapLayer(
     val fit =
       m.getCameraForLatLngBounds(bounds, intArrayOf(w / 8, h / 5, w / 8, h * 2 / 5), 0.0, 0.0)
         ?: return@LaunchedEffect
-    val position =
+    val overview =
       CameraPosition.Builder().target(fit.target).zoom(fit.zoom.coerceAtMost(17.0)).bearing(0.0).tilt(0.0)
         .padding(0.0, 0.0, 0.0, 0.0).build()
-    m.easeCamera(CameraUpdateFactory.newCameraPosition(position), 1200)
+    // a fly-over: swoop down on the destination, then pull up to show the whole way there
+    val end = route.points.last()
+    val swoop =
+      CameraPosition.Builder().target(LatLng(end[1], end[0])).zoom(16.5).tilt(55.0)
+        .bearing(m.cameraPosition.bearing).padding(0.0, 0.0, 0.0, h * 0.35).build()
+    m.animateCamera(CameraUpdateFactory.newCameraPosition(swoop), 1800)
+    kotlinx.coroutines.delay(2300)
+    if (state.route === route && !state.navigating) {
+      m.animateCamera(CameraUpdateFactory.newCameraPosition(overview), 1800)
+    }
   }
 
   // a cancelled preview goes back to where the map was
@@ -296,6 +311,37 @@ fun GlowMapLayer(
             scaleX = scale
             scaleY = scale
           },
+      )
+    }
+    val picked = state.selected
+    if (m != null && picked != null) {
+      val spot = remember(cameraTick, picked) { m.projection.toScreenLocation(LatLng(picked.lat, picked.lon)) }
+      val away =
+        location?.let {
+          formatDistance(distance(doubleArrayOf(it.longitude, it.latitude), doubleArrayOf(picked.lon, picked.lat)))
+        }
+      val density = LocalDensity.current
+      PlaceCallout(
+        picked,
+        away,
+        mission = remember(picked, state.favorites) { missionFor(picked, state.favorites) },
+        onGo = { state.preview(picked) },
+        onClose = state::clearSelection,
+        modifier =
+          Modifier.layout { measurable, constraints ->
+              val card = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+              layout(constraints.maxWidth, constraints.maxHeight) {
+                val margin = with(density) { 12.dp.toPx() }
+                val pin = with(density) { 50.dp.toPx() }
+                val top = with(density) { 130.dp.toPx() }
+                val x = (spot.x - card.width / 2).coerceIn(margin, (constraints.maxWidth - card.width - margin).coerceAtLeast(margin))
+                // above the pin, like a game's callout; below it when there's no room up top
+                var y = spot.y - card.height - pin
+                if (y < top) y = spot.y + with(density) { 16.dp.toPx() }
+                card.place(x.roundToInt(), y.roundToInt())
+              }
+            }
+            .widthIn(max = 320.dp),
       )
     }
     if (m != null && location != null) {

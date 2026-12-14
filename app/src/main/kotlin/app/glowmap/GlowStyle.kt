@@ -49,6 +49,9 @@ private class Palette(
   val highway: String? = null,
   val highwayCase: String? = null,
   val highwayGlow: Double? = null,
+  // a lighter blue for some buildings, so the blocks aren't one flat color
+  val buildingLight: String? = null,
+  val buildingLightTop: String? = null,
 )
 
 private fun palette(theme: MapTheme): Palette {
@@ -70,6 +73,7 @@ private fun palette(theme: MapTheme): Palette {
     lightGlow = lights ?: base.lightGlow,
     lightCore = lights?.let(::lighter) ?: base.lightCore,
     roadCase = base.roadCase, highway = base.highway, highwayCase = base.highwayCase, highwayGlow = base.highwayGlow,
+    buildingLight = base.buildingLight, buildingLightTop = base.buildingLightTop,
   )
 }
 
@@ -83,6 +87,7 @@ private fun basePalette(theme: MapTheme) =
         building = "#55648f", buildingTop = "#6a78a5", route = "#ff2fb4",
         glow = 0.45, lights = 0.0, coast = 0.0, label = "#1d2233", labelHalo = "#ffffff",
         highway = "#efe2b2", highwayGlow = 0.0,
+        buildingLight = "#93a5d3", buildingLightTop = "#a9b8e0",
       )
     MapTheme.Dusk ->
       Palette(
@@ -140,6 +145,14 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"traffic-line","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,${if (p.highwayGlow != null) 0.8 else 1.2},16,${if (p.highwayGlow != null) 2.5 else 4}],"line-opacity":${if (p.highwayGlow != null) 0.7 else 1}}},
 """
     } else ""
+  val dark = """["interpolate",["linear"],$height,0,"${p.building}",60,"${p.buildingTop}"]"""
+  // about one building in three is the light blue, picked from its map id so it never flickers
+  val buildingColor =
+    if (p.buildingLight != null) {
+      """["case",["==",["%",["floor",["/",["id"],10]],3],0],["interpolate",["linear"],$height,0,"${p.buildingLight}",60,"${p.buildingLightTop}"],$dark]"""
+    } else {
+      dark
+    }
   return """
 {
   "version": 8,
@@ -175,7 +188,7 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"lights-glow","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightGlow}","line-width":9,"line-blur":7,"line-dasharray":[0,3.2],"line-opacity":${p.lights * 0.7}}},
     {"id":"lights","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightCore}","line-width":3,"line-dasharray":[0,7.5],"line-opacity":${p.lights}}},
     {"id":"buildings","type":"fill-extrusion","source":"omt","source-layer":"building","minzoom":13,"paint":{
-      "fill-extrusion-color":["interpolate",["linear"],$height,0,"${p.building}",60,"${p.buildingTop}"],
+      "fill-extrusion-color":$buildingColor,
       "fill-extrusion-height":$height,
       "fill-extrusion-base":["coalesce",["get","render_min_height"],0],
       "fill-extrusion-opacity":0.92}},

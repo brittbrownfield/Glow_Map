@@ -44,6 +44,11 @@ private class Palette(
   val labelHalo: String,
   val lightGlow: String = "#ffb347",
   val lightCore: String = "#ffe2a6",
+  // soft grey edges around streets and a cream freeway, for the bright paper-map day look
+  val roadCase: String? = null,
+  val highway: String? = null,
+  val highwayCase: String? = null,
+  val highwayGlow: Double? = null,
 )
 
 private fun palette(theme: MapTheme): Palette {
@@ -64,6 +69,7 @@ private fun palette(theme: MapTheme): Palette {
     label = base.label, labelHalo = base.labelHalo,
     lightGlow = lights ?: base.lightGlow,
     lightCore = lights?.let(::lighter) ?: base.lightCore,
+    roadCase = base.roadCase, highway = base.highway, highwayCase = base.highwayCase, highwayGlow = base.highwayGlow,
   )
 }
 
@@ -71,10 +77,11 @@ private fun basePalette(theme: MapTheme) =
   when (theme) {
     MapTheme.Day ->
       Palette(
-        land = "#dfe6cf", landuse = "#e9ecdf", park = "#8fcf6a", water = "#3cc6e4",
-        waterEdge = "#bff3ff", sand = "#f1e2b8", road = "#ffffff", roadMinor = "#f4f4f0",
-        building = "#e7e9ee", buildingTop = "#f6f7fa", route = "#ff2fb4",
-        glow = 0.45, lights = 0.0, coast = 0.0, label = "#3a2f4a", labelHalo = "#ffffff",
+        land = "#e4e7ec", landuse = "#dde1e8", park = "#9ccb98", water = "#4aa3cb",
+        waterEdge = "#86d2e8", sand = "#f3d891", road = "#ffffff", roadMinor = "#fbfbfd",
+        building = "#b0bde0", buildingTop = "#cdd6ee", route = "#ff2fb4",
+        glow = 0.45, lights = 0.0, coast = 0.0, label = "#2f3446", labelHalo = "#ffffff",
+        roadCase = "#c7cdd9", highway = "#f6ebbd", highwayCase = "#d6c387", highwayGlow = 0.0,
       )
     MapTheme.Dusk ->
       Palette(
@@ -112,7 +119,7 @@ fun glowStyleJson(theme: MapTheme): String {
   val font = """["Noto Sans Regular"]"""
   // freeways stand out from the street grid, so the big picture is easy to read
   val highway =
-    when {
+    p.highway ?: when {
       p.glow > 0.9 -> "#6fd3ff"
       p.glow > 0.6 -> "#ffd08a"
       else -> "#f3a64a"
@@ -154,9 +161,12 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"coast-glow","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":["interpolate",["linear"],["zoom"],6,3,10,9,14,26],"line-blur":["interpolate",["linear"],["zoom"],6,2,10,7,14,22],"line-opacity":${p.coast}}},
     {"id":"water","type":"fill","source":"omt","source-layer":"water","paint":{"fill-color":"${p.water}"}},
     {"id":"coast-line","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":2.5,"line-blur":1,"line-opacity":${maxOf(p.coast, 0.5)}}},
+    {"id":"minor-case","type":"line","source":"omt","source-layer":"transportation","minzoom":14,"filter":["in","class","minor","service"],$round,"paint":{"line-color":"${p.roadCase ?: p.roadMinor}","line-width":["interpolate",["linear"],["zoom"],14,3,17,10],"line-opacity":${if (p.roadCase != null) 1 else 0}}},
+    {"id":"major-case","type":"line","source":"omt","source-layer":"transportation","minzoom":11,"filter":["in","class",$major],$round,"paint":{"line-color":"${p.roadCase ?: p.road}","line-width":["interpolate",["linear"],["zoom"],10,2.5,14,5,17,18],"line-opacity":${if (p.roadCase != null) 1 else 0}}},
+    {"id":"highway-case","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","motorway","trunk"],$round,"paint":{"line-color":"${p.highwayCase ?: highway}","line-width":["interpolate",["linear"],["zoom"],6,2,10,3.6,14,8,17,21],"line-opacity":${if (p.highwayCase != null) 1 else 0}}},
     {"id":"minor","type":"line","source":"omt","source-layer":"transportation","minzoom":12,"filter":["in","class","minor","service"],"paint":{"line-color":"${p.roadMinor}","line-width":["interpolate",["linear"],["zoom"],14,1.5,17,7]}},
     {"id":"major","type":"line","source":"omt","source-layer":"transportation","filter":["in","class",$major],"paint":{"line-color":"${p.road}","line-width":["interpolate",["linear"],["zoom"],10,1.5,14,3,17,14]}},
-    {"id":"highway-glow","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","motorway","trunk"],$round,"paint":{"line-color":"$highway","line-width":["interpolate",["linear"],["zoom"],6,4,10,8,14,16,17,30],"line-blur":["interpolate",["linear"],["zoom"],6,3,14,10],"line-opacity":${0.2 + 0.35 * p.glow}}},
+    {"id":"highway-glow","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","motorway","trunk"],$round,"paint":{"line-color":"$highway","line-width":["interpolate",["linear"],["zoom"],6,4,10,8,14,16,17,30],"line-blur":["interpolate",["linear"],["zoom"],6,3,14,10],"line-opacity":${p.highwayGlow ?: (0.2 + 0.35 * p.glow)}}},
     {"id":"highway","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","motorway","trunk"],$round,"paint":{"line-color":"$highway","line-width":["interpolate",["linear"],["zoom"],6,1,10,2.2,14,5,17,16],"line-opacity":0.9}},
     {"id":"border-glow","type":"line","source":"omt","source-layer":"boundary","filter":["all",[">=",["get","admin_level"],4],["<=",["get","admin_level"],8],["!=",["get","maritime"],1]],"paint":{"line-color":"${p.waterEdge}","line-width":["interpolate",["linear"],["zoom"],8,3,14,8],"line-blur":4,"line-opacity":${0.15 + 0.2 * p.glow}}},
     {"id":"border","type":"line","source":"omt","source-layer":"boundary","filter":["all",[">=",["get","admin_level"],4],["<=",["get","admin_level"],8],["!=",["get","maritime"],1]],"paint":{"line-color":"${p.waterEdge}","line-width":["interpolate",["linear"],["zoom"],8,0.8,14,1.8],"line-dasharray":[3,2],"line-opacity":${0.45 + 0.3 * p.glow}}},

@@ -76,12 +76,13 @@ private fun palette(theme: MapTheme): Palette {
 private fun basePalette(theme: MapTheme) =
   when (theme) {
     MapTheme.Day ->
+      // like a game's map screen: slate land, lighter streets, deep blue-grey blocks
       Palette(
-        land = "#e9ecf0", landuse = "#e2e6ec", park = "#a9cfa0", water = "#4aa3cb",
-        waterEdge = "#86d2e8", sand = "#f3d891", road = "#ffffff", roadMinor = "#fbfbfd",
-        building = "#a9b8e2", buildingTop = "#c9d3f0", route = "#ff2fb4",
-        glow = 0.45, lights = 0.0, coast = 0.0, label = "#2f3446", labelHalo = "#ffffff",
-        roadCase = "#c7cdd9", highway = "#f6ebbd", highwayCase = "#d6c387", highwayGlow = 0.0,
+        land = "#a8aebd", landuse = "#a8aebd", park = "#6f9f84", water = "#4aa0bd",
+        waterEdge = "#7ccbdc", sand = "#e2cd94", road = "#e8eaf0", roadMinor = "#dde0e7",
+        building = "#55648f", buildingTop = "#6a78a5", route = "#ff2fb4",
+        glow = 0.45, lights = 0.0, coast = 0.0, label = "#1d2233", labelHalo = "#ffffff",
+        highway = "#efe2b2", highwayGlow = 0.0,
       )
     MapTheme.Dusk ->
       Palette(
@@ -135,8 +136,8 @@ fun glowStyleJson(theme: MapTheme): String {
     "traffic": {"type": "vector", "tiles": ["${trafficTilesUrl()}"], "minzoom": 10, "maxzoom": 16}""" else ""
   val trafficLayers =
     if (hasTraffic) {
-      """    {"id":"traffic-glow","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,4,16,14],"line-blur":6,"line-opacity":${if (p.roadCase != null) 0.18 else 0.55}}},
-    {"id":"traffic-line","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,${if (p.roadCase != null) 0.8 else 1.2},16,${if (p.roadCase != null) 2.5 else 4}],"line-opacity":${if (p.roadCase != null) 0.7 else 1}}},
+      """    {"id":"traffic-glow","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,4,16,14],"line-blur":6,"line-opacity":${if (p.highwayGlow != null) 0.18 else 0.55}}},
+    {"id":"traffic-line","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,${if (p.highwayGlow != null) 0.8 else 1.2},16,${if (p.highwayGlow != null) 2.5 else 4}],"line-opacity":${if (p.highwayGlow != null) 0.7 else 1}}},
 """
     } else ""
   return """

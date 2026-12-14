@@ -41,6 +41,8 @@ data class Route(
   val trafficDelay: Double = 0.0,
   /** Slow stretches along the way. */
   val jams: List<Jam> = emptyList(),
+  /** Posted speed limits along the way, where the live traffic service knows them. */
+  val limits: List<Limit> = emptyList(),
   /** Whether this route came from the live traffic service. */
   val live: Boolean = false,
 )

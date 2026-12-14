@@ -237,9 +237,11 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private var limitCheckedAt: Location? = null
   private var limitCheckedTime = 0L
   private var limitJob: Job? = null
+  private var limitFromRoute = false
 
   // asks again after 150 m or 20 seconds of driving, one question at a time
   private fun checkSpeedLimit(here: Location) {
+    if (navigating && limitFromRoute) return
     if (!here.hasSpeed() || here.speed < 2F) return
     if (limitJob?.isActive == true) return
     val last = limitCheckedAt
@@ -798,6 +800,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     navigating = false
     guidance = null
     speedLimit = null
+    limitFromRoute = false
     route = null
     routeLine = null
     track = null
@@ -811,6 +814,12 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val route = route ?: return
     val position = track.locate(here.longitude, here.latitude, lastSegment)
     lastSegment = position.segment
+    // on the route, the posted limit comes with it; elsewhere the map's own data is asked
+    val posted = route.limits.firstOrNull { position.segment >= it.from && position.segment < it.to }?.mph
+    val fromRoute = posted != null && position.offRoute <= OFF_ROUTE_METERS
+    // never leave an old limit up when the route stops knowing it
+    if (fromRoute) speedLimit = posted else if (limitFromRoute) speedLimit = null
+    limitFromRoute = fromRoute
     if (!here.hasSpeed() || here.speed < 2F) heading = track.bearingAt(position.segment)
     routeLine = track.remainingPoints(position, here.longitude, here.latitude)
 

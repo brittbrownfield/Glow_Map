@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -22,6 +23,9 @@ val hasTraffic: Boolean
 
 /** A slow stretch of a route, between two of its points; [level] runs from 1 (slow) to 4 (stopped). */
 data class Jam(val from: Int, val to: Int, val level: Int)
+
+/** The posted speed limit over a stretch of the route, by point index, in mph. */
+data class Limit(val from: Int, val to: Int, val mph: Int)
 
 private suspend fun tomtom(url: String): JSONObject =
   withContext(Dispatchers.IO) {
@@ -91,7 +95,7 @@ suspend fun fetchTrafficRoute(fromLat: Double, fromLon: Double, toLat: Double, t
     tomtom(
       "https://api.tomtom.com/routing/1/calculateRoute/$fromLat,$fromLon:$toLat,$toLon/json" +
         "?key=$key&traffic=true&travelMode=car&routeType=fastest&instructionsType=coded" +
-        "&sectionType=traffic&routeRepresentation=polyline&language=en-US$facing"
+        "&sectionType=traffic&sectionType=speedLimit&routeRepresentation=polyline&language=en-US$facing"
     )
   val route = json.getJSONArray("routes").getJSONObject(0)
   val summary = route.getJSONObject("summary")
@@ -129,6 +133,15 @@ suspend fun fetchTrafficRoute(fromLat: Double, fromLon: Double, toLat: Double, t
         section.optInt("magnitudeOfDelay", 1).coerceIn(1, 4),
       )
     }
+  // posted limits come in km/h; US signs are in steps of 5 mph
+  val limits =
+    (0 until sections.length()).mapNotNull { i ->
+      val section = sections.getJSONObject(i)
+      if (section.optString("sectionType") != "SPEED_LIMIT") return@mapNotNull null
+      val kmh = section.optDouble("maxSpeedLimitInKmh", 0.0)
+      if (kmh <= 0) return@mapNotNull null
+      Limit(section.optInt("startPointIndex"), section.optInt("endPointIndex"), ((kmh * 0.621371) / 5).roundToInt() * 5)
+    }
   return Route(
     points,
     length,
@@ -136,6 +149,7 @@ suspend fun fetchTrafficRoute(fromLat: Double, fromLon: Double, toLat: Double, t
     steps,
     trafficDelay = summary.optDouble("trafficDelayInSeconds", 0.0),
     jams = jams,
+    limits = limits,
     live = true,
   )
 }

@@ -52,6 +52,10 @@ private class Palette(
   // a lighter blue for some buildings, so the blocks aren't one flat color
   val buildingLight: String? = null,
   val buildingLightTop: String? = null,
+  // neighborhoods, shops and industry each get their own shade of the land
+  val tint: List<String>? = null,
+  // a solid color for state and country lines instead of the glow color
+  val borderLine: String? = null,
 )
 
 private fun palette(theme: MapTheme): Palette {
@@ -74,6 +78,7 @@ private fun palette(theme: MapTheme): Palette {
     lightCore = lights?.let(::lighter) ?: base.lightCore,
     roadCase = base.roadCase, highway = base.highway, highwayCase = base.highwayCase, highwayGlow = base.highwayGlow,
     buildingLight = base.buildingLight, buildingLightTop = base.buildingLightTop,
+    tint = base.tint, borderLine = if (border != null) null else base.borderLine,
   )
 }
 
@@ -88,6 +93,7 @@ private fun basePalette(theme: MapTheme) =
         glow = 0.45, lights = 0.0, coast = 0.0, label = "#1d2233", labelHalo = "#ffffff",
         highway = "#efe2b2", highwayGlow = 0.0,
         buildingLight = "#93a5d3", buildingLightTop = "#a9b8e0",
+        tint = listOf("#9aa1b5", "#9198b3", "#8c92a6"), borderLine = "#3a4160",
       )
     MapTheme.Dusk ->
       Palette(
@@ -145,6 +151,15 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"traffic-line","type":"line","source":"traffic","source-layer":"Traffic flow","filter":$flowFilter,$round,"paint":{"line-color":$flowColor,"line-width":["interpolate",["linear"],["zoom"],10,${if (p.highwayGlow != null) 0.8 else 1.2},16,${if (p.highwayGlow != null) 2.5 else 4}],"line-opacity":${if (p.highwayGlow != null) 0.7 else 1}}},
 """
     } else ""
+  val landuseColor =
+    p.tint?.let { (homes, shops, industry) ->
+      """["match",["get","class"],"residential","$homes",["commercial","retail"],"$shops","$industry"]"""
+    } ?: "\"${p.landuse}\""
+  // country lines thickest, then states, then counties and cities
+  val borderFilter = """["all",[">=",["get","admin_level"],2],["<=",["get","admin_level"],8],["!=",["get","admin_level"],3],["!=",["get","maritime"],1]]"""
+  val borderWidth =
+    """["interpolate",["linear"],["zoom"],3,["match",["get","admin_level"],2,1.6,4,1,0.3],8,["match",["get","admin_level"],2,2.6,4,1.6,0.8],14,["match",["get","admin_level"],2,3.4,4,2.2,1.8]]"""
+  val borderColor = p.borderLine ?: p.waterEdge
   val dark = """["interpolate",["linear"],$height,0,"${p.building}",60,"${p.buildingTop}"]"""
   // about one building in three is the light blue, picked from its map id so it never flickers
   val buildingColor =
@@ -168,10 +183,10 @@ fun glowStyleJson(theme: MapTheme): String {
   },
   "layers": [
     {"id":"bg","type":"background","paint":{"background-color":"${p.land}"}},
-    {"id":"park","type":"fill","source":"omt","source-layer":"park","paint":{"fill-color":"${p.park}"}},
-    {"id":"landcover","type":"fill","source":"omt","source-layer":"landcover","filter":["in","class","grass","wood","farmland"],"paint":{"fill-color":"${p.park}","fill-opacity":0.8}},
+    {"id":"park","type":"fill","source":"omt","source-layer":"park","paint":{"fill-color":"${p.park}","fill-opacity":["interpolate",["linear"],["zoom"],5,0.35,9,1]}},
+    {"id":"landcover","type":"fill","source":"omt","source-layer":"landcover","filter":["in","class","grass","wood","farmland"],"paint":{"fill-color":"${p.park}","fill-opacity":["interpolate",["linear"],["zoom"],5,0.2,9,0.8]}},
     {"id":"sand","type":"fill","source":"omt","source-layer":"landcover","filter":["==","subclass","beach"],"paint":{"fill-color":"${p.sand}"}},
-    {"id":"landuse","type":"fill","source":"omt","source-layer":"landuse","filter":["in","class","residential","commercial"],"paint":{"fill-color":"${p.landuse}","fill-opacity":0.5}},
+    {"id":"landuse","type":"fill","source":"omt","source-layer":"landuse","filter":["in","class","residential","commercial","retail","industrial"],"paint":{"fill-color":$landuseColor,"fill-opacity":${if (p.tint != null) 1 else 0.5}}},
     {"id":"coast-glow","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":["interpolate",["linear"],["zoom"],6,3,10,9,14,26],"line-blur":["interpolate",["linear"],["zoom"],6,2,10,7,14,22],"line-opacity":${p.coast}}},
     {"id":"water","type":"fill","source":"omt","source-layer":"water","paint":{"fill-color":"${p.water}"}},
     {"id":"coast-line","type":"line","source":"omt","source-layer":"water","paint":{"line-color":"${p.waterEdge}","line-width":2.5,"line-blur":1,"line-opacity":${maxOf(p.coast, 0.5)}}},
@@ -183,8 +198,8 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"major","type":"line","source":"omt","source-layer":"transportation","filter":["in","class",$major],"paint":{"line-color":"${p.road}","line-width":["interpolate",["linear"],["zoom"],10,1.5,14,3,17,14]}},
     {"id":"highway-glow","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","motorway","trunk"],$round,"paint":{"line-color":"$highway","line-width":["interpolate",["linear"],["zoom"],6,4,10,8,14,16,17,30],"line-blur":["interpolate",["linear"],["zoom"],6,3,14,10],"line-opacity":${p.highwayGlow ?: (0.2 + 0.35 * p.glow)}}},
     {"id":"highway","type":"line","source":"omt","source-layer":"transportation","filter":["in","class","motorway","trunk"],$round,"paint":{"line-color":"$highway","line-width":["interpolate",["linear"],["zoom"],6,1,10,2.2,14,5,17,16],"line-opacity":0.9}},
-    {"id":"border-glow","type":"line","source":"omt","source-layer":"boundary","filter":["all",[">=",["get","admin_level"],4],["<=",["get","admin_level"],8],["!=",["get","maritime"],1]],"paint":{"line-color":"${p.waterEdge}","line-width":["interpolate",["linear"],["zoom"],8,3,14,8],"line-blur":4,"line-opacity":${0.15 + 0.2 * p.glow}}},
-    {"id":"border","type":"line","source":"omt","source-layer":"boundary","filter":["all",[">=",["get","admin_level"],4],["<=",["get","admin_level"],8],["!=",["get","maritime"],1]],"paint":{"line-color":"${p.waterEdge}","line-width":["interpolate",["linear"],["zoom"],8,0.8,14,1.8],"line-dasharray":[3,2],"line-opacity":${0.45 + 0.3 * p.glow}}},
+    {"id":"border-glow","type":"line","source":"omt","source-layer":"boundary","filter":$borderFilter,"paint":{"line-color":"$borderColor","line-width":["interpolate",["linear"],["zoom"],4,3,14,8],"line-blur":4,"line-opacity":${if (p.borderLine != null) 0.12 else 0.15 + 0.2 * p.glow}}},
+    {"id":"border","type":"line","source":"omt","source-layer":"boundary","filter":$borderFilter,"paint":{"line-color":"$borderColor","line-width":$borderWidth,"line-dasharray":[3,2],"line-opacity":${if (p.borderLine != null) 0.75 else 0.45 + 0.3 * p.glow}}},
     {"id":"lights-glow","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightGlow}","line-width":9,"line-blur":7,"line-dasharray":[0,3.2],"line-opacity":${p.lights * 0.7}}},
     {"id":"lights","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightCore}","line-width":3,"line-dasharray":[0,7.5],"line-opacity":${p.lights}}},
     {"id":"buildings","type":"fill-extrusion","source":"omt","source-layer":"building","minzoom":13,"paint":{
@@ -200,7 +215,8 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"poi-pin","type":"symbol","source":"omt","source-layer":"poi","minzoom":14,"filter":["all",["has","name"],${pinFilter()}],"layout":{"icon-image":${pinImageExpression()},"icon-anchor":"bottom","icon-size":["interpolate",["linear"],["zoom"],14,0.5,16,0.65,18,0.85],"icon-padding":10,"symbol-sort-key":["get","rank"],"text-field":["step",["zoom"],"",16,["get","name"]],"text-font":$font,"text-size":11,"text-anchor":"top","text-offset":[0,0.2],"text-max-width":8,"text-optional":true},"paint":{"text-color":"${p.label}","text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
     {"id":"place-pin","type":"symbol","source":"places","minzoom":13.5,"layout":{"icon-image":["get","pin"],"icon-anchor":"bottom","icon-size":["interpolate",["linear"],["zoom"],14,0.7,17,1],"text-field":["step",["zoom"],"",16,["get","name"]],"text-font":$font,"text-size":11,"text-anchor":"top","text-offset":[0,0.2],"text-max-width":8,"text-optional":true},"paint":{"text-color":"${p.label}","text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
     {"id":"town-label","type":"symbol","source":"omt","source-layer":"place","minzoom":11,"maxzoom":16,"filter":["in",["get","class"],["literal",["village","suburb","neighbourhood"]]],"layout":{"text-field":["get","name"],"text-font":["Noto Sans Regular"],"text-size":["interpolate",["linear"],["zoom"],11,11,15,14],"text-transform":"uppercase","text-letter-spacing":0.15,"text-max-width":8},"paint":{"text-color":"${p.label}","text-halo-color":"$cityHalo","text-halo-width":1.5,"text-halo-blur":1,"text-opacity":0.8}},
-    {"id":"city-label","type":"symbol","source":"omt","source-layer":"place","minzoom":7,"maxzoom":15,"filter":["in",["get","class"],["literal",["city","town"]]],"layout":{"text-field":["get","name"],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],7,12,10,16,13,22],"text-transform":"uppercase","text-letter-spacing":0.2,"text-max-width":8,"symbol-sort-key":["coalesce",["get","rank"],10]},"paint":{"text-color":"#ffffff","text-halo-color":"$cityHalo","text-halo-width":2.5,"text-halo-blur":1.5}},
+    {"id":"state-label","type":"symbol","source":"omt","source-layer":"place","minzoom":3,"maxzoom":7.5,"filter":["==",["get","class"],"state"],"layout":{"text-field":["get","name"],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],3,10,7,17],"text-transform":"uppercase","text-letter-spacing":0.35,"text-max-width":8},"paint":{"text-color":"${p.label}","text-opacity":0.55,"text-halo-color":"${p.labelHalo}","text-halo-width":1}},
+    {"id":"city-label","type":"symbol","source":"omt","source-layer":"place","minzoom":4,"maxzoom":15,"filter":["in",["get","class"],["literal",["city","town"]]],"layout":{"text-field":["get","name"],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],4,10,7,12,10,16,13,22],"text-transform":"uppercase","text-letter-spacing":0.2,"text-max-width":8,"symbol-sort-key":["coalesce",["get","rank"],10]},"paint":{"text-color":"#ffffff","text-halo-color":"$cityHalo","text-halo-width":2.5,"text-halo-blur":1.5}},
     {"id":"dest-block","type":"symbol","source":"dest-block","layout":{"icon-image":"dest-block","icon-allow-overlap":true,"icon-ignore-placement":false,"icon-offset":[0,10]}},
 $trafficLayers    {"id":"incident-pin","type":"symbol","source":"incidents","minzoom":11.5,"layout":{"icon-image":["get","pin"],"icon-anchor":"bottom","icon-allow-overlap":true,"icon-size":["interpolate",["linear"],["zoom"],10,0.7,15,1]}},
     {"id":"route-halo","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":56,"line-blur":40,"line-opacity":${0.35 + 0.45 * p.glow}}},

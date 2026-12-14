@@ -93,8 +93,19 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     private set
 
   /** The speed in miles per hour, when the phone knows it. */
+  /**
+   * The car's speed: from GPS when it reports one, else worked out from the last two fixes. While
+   * navigating it always shows, as 0 when standing still or without a reading.
+   */
   val speedMph: Int?
-    get() = location?.takeIf { it.hasSpeed() }?.let { (it.speed * 2.23694F).roundToInt() }
+    get() {
+      val here = location
+      val mps = here?.takeIf { it.hasSpeed() }?.speed ?: derivedSpeed
+      return mps?.let { (it * 2.23694F).roundToInt() } ?: if (navigating) 0 else null
+    }
+
+  // speed from the distance between fixes, for phones and fixes that don't report one
+  private var derivedSpeed by mutableStateOf<Float?>(null)
 
   var results by mutableStateOf<List<Place>>(emptyList())
     private set
@@ -223,6 +234,12 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     )
       return
     val firstFix = old == null
+    derivedSpeed =
+      if (new.hasSpeed() || old == null) null
+      else {
+        val seconds = (new.time - old.time) / 1000F
+        if (seconds in 0.5F..15F) old.distanceTo(new) / seconds else null
+      }
     location = new
     if (new.hasBearing() && new.hasSpeed() && new.speed > 2F) heading = new.bearing.toDouble()
     if (firstFix) updateTheme()
@@ -260,7 +277,8 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   // asks again after 150 m or 20 seconds of driving, one question at a time
   private fun checkSpeedLimit(here: Location) {
     if (navigating && limitFromRoute) return
-    if (!here.hasSpeed() || here.speed < 2F) return
+    val moving = if (here.hasSpeed()) here.speed else derivedSpeed ?: 0F
+    if (moving < 2F) return
     if (limitJob?.isActive == true) return
     val last = limitCheckedAt
     val now = System.currentTimeMillis()

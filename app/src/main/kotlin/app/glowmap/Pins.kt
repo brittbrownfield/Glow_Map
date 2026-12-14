@@ -113,5 +113,8 @@ fun Style.Builder.withPins(context: Context): Style.Builder {
   val trouble = IncidentKind.entries.map { Pin(it.pin, emptyList(), it.icon, it.color.argb()) }
   val images = cache ?: (pins + chargingPin + placePin + trouble).associate { it.id to drawPin(context, it) }.also { cache = it }
   images.forEach { (id, bitmap) -> withImage(id, bitmap) }
+  // a clear, invisible box the size of the destination marker and its distance
+  val d = context.resources.displayMetrics.density
+  withImage("dest-block", Bitmap.createBitmap((100 * d).toInt(), (96 * d).toInt(), Bitmap.Config.ARGB_8888))
   return this
 }

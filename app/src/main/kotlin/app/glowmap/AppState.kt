@@ -26,6 +26,9 @@ private const val OFF_ROUTE_METERS = 50.0
 private const val ARRIVED_METERS = 25.0
 private const val REROUTE_PAUSE_MS = 10_000L
 
+/** A finished trip, for the arrival screen. */
+data class Arrival(val mission: Mission, val seconds: Long, val meters: Double, val at: Long)
+
 /** What the turn card shows while driving. */
 data class Guidance(
   val step: Step,
@@ -114,6 +117,14 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     private set
 
   var navigating by mutableStateOf(false)
+
+  /** The trip just finished, shown until it's tapped away. */
+  var arrival by mutableStateOf<Arrival?>(null)
+
+  // the trip so far: when it started and how far the car has really gone
+  private var tripStartedAt = 0L
+  private var tripMeters = 0.0
+  private var lastTripFix: Location? = null
     private set
 
   var guidance by mutableStateOf<Guidance?>(null)
@@ -215,7 +226,11 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     location = new
     if (new.hasBearing() && new.hasSpeed() && new.speed > 2F) heading = new.bearing.toDouble()
     if (firstFix) updateTheme()
-    if (navigating) guide(new)
+    if (navigating) {
+      lastTripFix?.let { if (new.accuracy < 50F) tripMeters += it.distanceTo(new) }
+      lastTripFix = new
+      guide(new)
+    }
     refreshIncidents(new)
     checkSpeedLimit(new)
   }
@@ -794,6 +809,10 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     destination?.let { addRecent(it) }
     navigating = true
     following = true
+    arrival = null
+    tripStartedAt = System.currentTimeMillis()
+    tripMeters = 0.0
+    lastTripFix = here
     spoken.clear()
     guide(here)
     guidance?.let { speak(instruction(it.step).let { text -> "Starting route. $text" }) }
@@ -828,7 +847,13 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
     val remaining = (track.length - position.along).coerceAtLeast(0.0)
     if (remaining < ARRIVED_METERS) {
-      speak("You have arrived")
+      destination?.let { place ->
+        val now = System.currentTimeMillis()
+        // a trip measured by the car's own fixes, or by the route if the fixes were patchy
+        val driven = if (tripMeters > track.length * 0.5) tripMeters else track.length
+        arrival = Arrival(missionFor(place, favorites), (now - tripStartedAt) / 1000, driven, now)
+      }
+      speak("Mission complete. You have arrived")
       stop()
       return
     }

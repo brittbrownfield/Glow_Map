@@ -140,6 +140,7 @@ fun glowStyleJson(theme: MapTheme): String {
     "omt": {"type": "vector", "url": "https://tiles.openfreemap.org/planet"},
     "route": {"type": "geojson", "data": $emptyLines},
     "dest": {"type": "geojson", "data": $emptyLines},
+    "dest-block": {"type": "geojson", "data": $emptyLines},
     "jams": {"type": "geojson", "data": $emptyLines},
     "incidents": {"type": "geojson", "data": $emptyLines},
     "places": {"type": "geojson", "data": $emptyLines}$trafficSource
@@ -175,6 +176,7 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"place-pin","type":"symbol","source":"places","minzoom":13.5,"layout":{"icon-image":["get","pin"],"icon-anchor":"bottom","icon-size":["interpolate",["linear"],["zoom"],14,0.7,17,1],"text-field":["step",["zoom"],"",16,["get","name"]],"text-font":$font,"text-size":11,"text-anchor":"top","text-offset":[0,0.2],"text-max-width":8,"text-optional":true},"paint":{"text-color":"${p.label}","text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
     {"id":"town-label","type":"symbol","source":"omt","source-layer":"place","minzoom":11,"maxzoom":16,"filter":["in",["get","class"],["literal",["village","suburb","neighbourhood"]]],"layout":{"text-field":["get","name"],"text-font":["Noto Sans Regular"],"text-size":["interpolate",["linear"],["zoom"],11,11,15,14],"text-transform":"uppercase","text-letter-spacing":0.15,"text-max-width":8},"paint":{"text-color":"${p.label}","text-halo-color":"$cityHalo","text-halo-width":1.5,"text-halo-blur":1,"text-opacity":0.8}},
     {"id":"city-label","type":"symbol","source":"omt","source-layer":"place","minzoom":7,"maxzoom":15,"filter":["in",["get","class"],["literal",["city","town"]]],"layout":{"text-field":["get","name"],"text-font":["Noto Sans Bold"],"text-size":["interpolate",["linear"],["zoom"],7,12,10,16,13,22],"text-transform":"uppercase","text-letter-spacing":0.2,"text-max-width":8,"symbol-sort-key":["coalesce",["get","rank"],10]},"paint":{"text-color":"#ffffff","text-halo-color":"$cityHalo","text-halo-width":2.5,"text-halo-blur":1.5}},
+    {"id":"dest-block","type":"symbol","source":"dest-block","layout":{"icon-image":"dest-block","icon-allow-overlap":true,"icon-ignore-placement":false,"icon-offset":[0,10]}},
 $trafficLayers    {"id":"incident-pin","type":"symbol","source":"incidents","minzoom":11.5,"layout":{"icon-image":["get","pin"],"icon-anchor":"bottom","icon-allow-overlap":true,"icon-size":["interpolate",["linear"],["zoom"],10,0.7,15,1]}},
     {"id":"route-halo","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":56,"line-blur":40,"line-opacity":${0.35 + 0.45 * p.glow}}},
     {"id":"route-edge","type":"line","source":"route",$round,"paint":{"line-color":"#ffffff","line-width":24,"line-opacity":${0.35 + 0.4 * (1 - p.glow)}}},

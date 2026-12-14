@@ -13,6 +13,9 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -85,6 +88,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -238,6 +243,65 @@ fun GlowApp(state: AppState) {
     }
 
     SideMenu(state, open = menuOpen, onClose = { menuOpen = false })
+    state.arrival?.let { done -> ArrivalScreen(done) { state.arrival = null } }
+  }
+}
+
+/** The end of a trip, game style: a big neon stamp with how long and how far. Tap to close. */
+@Composable
+private fun ArrivalScreen(done: Arrival, onClose: () -> Unit) {
+  val shown = remember(done) { Animatable(0F) }
+  LaunchedEffect(done) {
+    shown.animateTo(1F, tween(550, easing = FastOutSlowInEasing))
+    delay(9000)
+    onClose()
+  }
+  val glow = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Pink, Offset.Zero, 36F))
+  Box(
+    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6F * shown.value)).clickable(onClick = onClose),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      Modifier.padding(24.dp).graphicsLayer {
+        val v = shown.value
+        scaleX = 1.35F - 0.35F * v
+        scaleY = 1.35F - 0.35F * v
+        alpha = v
+      },
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Text("MISSION", color = Color.White, fontFamily = Bebas, fontSize = 76.sp, lineHeight = 70.sp, style = glow)
+      Text("COMPLETE", color = Color.White, fontFamily = Bebas, fontSize = 76.sp, lineHeight = 70.sp, style = glow)
+      Box(Modifier.padding(vertical = 12.dp).width(220.dp).height(3.dp).background(Pink))
+      Text(
+        done.mission.title.uppercase(),
+        color = Color.White,
+        fontFamily = Bebas,
+        fontSize = 26.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Spacer(Modifier.height(18.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+        val minutes = (done.seconds / 60).toInt()
+        val time = if (minutes < 60) "${minutes.coerceAtLeast(1)} MIN" else "${minutes / 60} H ${minutes % 60} MIN"
+        ArrivalStat("Time", time)
+        ArrivalStat("Distance", formatDistance(done.meters).uppercase())
+        val clock = java.time.Instant.ofEpochMilli(done.at).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+        ArrivalStat("Arrived", clock.format(DateTimeFormatter.ofPattern("h:mm a")))
+      }
+      Spacer(Modifier.height(26.dp))
+      Text("Tap to continue", color = Mute, fontSize = 14.sp)
+    }
+  }
+}
+
+@Composable
+private fun ArrivalStat(label: String, value: String) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(label.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 16.sp)
+    Text(value, color = Color.White, fontFamily = Bebas, fontSize = 28.sp)
   }
 }
 

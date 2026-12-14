@@ -188,6 +188,8 @@ fun GlowMapLayer(
     s.getSourceAs<GeoJsonSource>("jams")?.setGeoJson(jamsJson(if (state.route != null) state.route else null))
     // the destination is drawn as a mission marker on top of the map instead
     s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(null))
+    // an invisible stand-in under the marker keeps pins and names from crowding it
+    s.getSourceAs<GeoJsonSource>("dest-block")?.setGeoJson(pointJson(state.destination))
   }
 
   LaunchedEffect(style, state.mapPlaces) {

@@ -259,11 +259,25 @@ fun GlowMapLayer(
       val top = (h * 0.14).toInt()
       val bottom = (state.overlayBottomPx + h / 20).coerceIn(h / 5, h * 3 / 5)
       val fit = m.getCameraForLatLngBounds(bounds, intArrayOf(side, top, side, bottom), 0.0, 0.0) ?: return@LaunchedEffect
+      // the same padding on the camera puts the route in the middle of the open space, not the screen
       val overview =
-        CameraPosition.Builder().target(fit.target).zoom(fit.zoom.coerceAtMost(17.0)).bearing(0.0).tilt(0.0)
-          .padding(0.0, 0.0, 0.0, 0.0).build()
+        CameraPosition.Builder().target(bounds.center).zoom(fit.zoom.coerceAtMost(17.0)).bearing(0.0).tilt(0.0)
+          .padding(side.toDouble(), top.toDouble(), side.toDouble(), bottom.toDouble()).build()
       m.animateCamera(CameraUpdateFactory.newCameraPosition(overview), 1800)
     }
+  }
+
+  // a tapped place slides to the lower part of the screen, so its card fits above it
+  LaunchedEffect(map, state.selected) {
+    val m = map ?: return@LaunchedEffect
+    val picked = state.selected ?: return@LaunchedEffect
+    if (state.navigating) return@LaunchedEffect
+    state.following = false
+    val h = mapView.height.toDouble()
+    val position =
+      CameraPosition.Builder(m.cameraPosition).target(LatLng(picked.lat, picked.lon))
+        .padding(0.0, h * 0.4, 0.0, 0.0).build()
+    m.easeCamera(CameraUpdateFactory.newCameraPosition(position), 600)
   }
 
   // a cancelled preview goes back to where the map was
@@ -296,6 +310,24 @@ fun GlowMapLayer(
   Box(modifier) {
     AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
     val m = map
+    // the car first, so the destination and place cards draw over it
+    if (m != null && location != null) {
+      val point =
+        remember(cameraTick, location) {
+          m.projection.toScreenLocation(LatLng(location.latitude, location.longitude))
+        }
+      val sizePx = with(LocalDensity.current) { 58.dp.toPx() }
+      val rotation = (state.heading - m.cameraPosition.bearing).toFloat()
+      CarMarker(
+        color = Color(android.graphics.Color.parseColor(routeColor(state.theme))),
+        rotation = rotation,
+        modifier =
+          Modifier.offset {
+              IntOffset((point.x - sizePx / 2).roundToInt(), (point.y - sizePx / 2).roundToInt())
+            }
+            .size(58.dp),
+      )
+    }
     val dest = state.destination
     if (m != null && dest != null) {
       val spot = remember(cameraTick, dest) { m.projection.toScreenLocation(LatLng(dest.lat, dest.lon)) }
@@ -356,23 +388,6 @@ fun GlowMapLayer(
               }
             }
             .widthIn(max = 320.dp),
-      )
-    }
-    if (m != null && location != null) {
-      val point =
-        remember(cameraTick, location) {
-          m.projection.toScreenLocation(LatLng(location.latitude, location.longitude))
-        }
-      val sizePx = with(LocalDensity.current) { 58.dp.toPx() }
-      val rotation = (state.heading - m.cameraPosition.bearing).toFloat()
-      CarMarker(
-        color = Color(android.graphics.Color.parseColor(routeColor(state.theme))),
-        rotation = rotation,
-        modifier =
-          Modifier.offset {
-              IntOffset((point.x - sizePx / 2).roundToInt(), (point.y - sizePx / 2).roundToInt())
-            }
-            .size(58.dp),
       )
     }
   }

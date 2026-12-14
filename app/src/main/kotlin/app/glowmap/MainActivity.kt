@@ -78,6 +78,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
@@ -183,7 +186,12 @@ fun GlowApp(state: AppState) {
     }
 
     Column(
-      Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding()
+      Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        // the map keeps routes clear of everything down here
+        .onGloballyPositioned { box ->
+          state.overlayBottomPx = (box.findRootCoordinates().size.height - box.positionInRoot().y).toInt()
+        }
+        .navigationBarsPadding().imePadding()
         .padding(14.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -408,20 +416,20 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
       .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(size.width, 4.dp.toPx())) }
       .padding(top = 4.dp)
   ) {
-    Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(
-        Modifier.size(46.dp).clip(RoundedCornerShape(4.dp)).background(Color(mission.color)),
+        Modifier.size(38.dp).clip(RoundedCornerShape(4.dp)).background(Color(mission.color)),
         contentAlignment = Alignment.Center,
       ) {
-        Icon(painterResource(mission.icon), null, tint = Ink, modifier = Modifier.size(28.dp))
+        Icon(painterResource(mission.icon), null, tint = Ink, modifier = Modifier.size(24.dp))
       }
-      Spacer(Modifier.width(12.dp))
+      Spacer(Modifier.width(10.dp))
       Text(
         mission.title.uppercase(),
         color = Color.White,
         fontFamily = Bebas,
-        fontSize = 34.sp,
-        lineHeight = 34.sp,
+        fontSize = 27.sp,
+        lineHeight = 27.sp,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
       )
@@ -429,9 +437,9 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
     Text(
       mission.line,
       color = Color.White.copy(alpha = 0.92F),
-      fontSize = 17.sp,
-      lineHeight = 23.sp,
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+      fontSize = 15.sp,
+      lineHeight = 20.sp,
+      modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 4.dp),
     )
     val trip =
       if (route == null) {
@@ -440,38 +448,39 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
         val arrival = LocalTime.now().plusSeconds(route.duration.toLong())
         "${formatDistance(route.distance)} · ${formatDuration(route.duration)} · arrive ${arrival.format(DateTimeFormatter.ofPattern("h:mm a"))}"
       }
-    Text(trip.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 20.sp, modifier = Modifier.padding(horizontal = 16.dp))
-    route?.let { TrafficNote(it, state.trafficError, Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) }
-    if (route != null) {
-      val context = LocalContext.current
-      Text(
-        "⤴  Share ETA",
-        color = Mute,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier =
-          Modifier.padding(horizontal = 16.dp)
-            .clickable {
-              val arrive = LocalTime.now().plusSeconds(route.duration.toLong()).format(DateTimeFormatter.ofPattern("h:mm a"))
-              val text = "Heading to ${place.name}, arriving around $arrive (${formatDistance(route.distance)} away)."
-              val send =
-                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                  .putExtra(android.content.Intent.EXTRA_TEXT, text)
-              context.startActivity(android.content.Intent.createChooser(send, "Share ETA"))
-            }
-            .padding(vertical = 10.dp),
-      )
-    }
+    Text(trip.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 19.sp, modifier = Modifier.padding(horizontal = 14.dp))
+    route?.let { TrafficNote(it, state.trafficError, Modifier.padding(horizontal = 14.dp)) }
+    // share on the left, the two choices on the right, all on one line
     Row(
-      Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-      horizontalArrangement = Arrangement.End,
+      Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, bottom = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      if (route != null) {
+        val context = LocalContext.current
+        Text(
+          "⤴ Share",
+          color = Mute,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier =
+            Modifier.clip(RoundedCornerShape(4.dp))
+              .clickable {
+                val arrive = LocalTime.now().plusSeconds(route.duration.toLong()).format(DateTimeFormatter.ofPattern("h:mm a"))
+                val text = "Heading to ${place.name}, arriving around $arrive (${formatDistance(route.distance)} away)."
+                val send =
+                  android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                context.startActivity(android.content.Intent.createChooser(send, "Share ETA"))
+              }
+              .padding(horizontal = 8.dp, vertical = 10.dp),
+        )
+      }
+      Spacer(Modifier.weight(1F))
       Prompt("Abort", filled = false, onClick = onCancel) {
         Text("✕", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
       }
       if (route != null) {
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(8.dp))
         Prompt("Start mission", filled = true, onClick = onStart) {
           Icon(painterResource(R.drawable.ic_navigation), null, tint = Color.White, modifier = Modifier.size(16.dp))
         }

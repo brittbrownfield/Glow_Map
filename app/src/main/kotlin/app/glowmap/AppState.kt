@@ -133,6 +133,9 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   /** Whether the map keeps the car in view. Moving the map by hand turns this off. */
   var following by mutableStateOf(true)
 
+  /** How tall the cards and buttons along the bottom of the screen are, in pixels. */
+  var overlayBottomPx by mutableStateOf(0)
+
   private var track: RouteTrack? = null
   private var lastSegment = 0
   private var offRouteCount = 0

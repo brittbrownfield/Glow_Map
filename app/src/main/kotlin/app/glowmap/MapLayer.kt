@@ -245,13 +245,6 @@ fun GlowMapLayer(
     val bounds = LatLngBounds.Builder().includes(route.points.map { LatLng(it[1], it[0]) }).build()
     val h = mapView.height
     val w = mapView.width
-    // fitted flat and facing north: a tilted camera overshoots and zooms far out
-    val fit =
-      m.getCameraForLatLngBounds(bounds, intArrayOf(w / 8, h / 5, w / 8, h * 2 / 5), 0.0, 0.0)
-        ?: return@LaunchedEffect
-    val overview =
-      CameraPosition.Builder().target(fit.target).zoom(fit.zoom.coerceAtMost(17.0)).bearing(0.0).tilt(0.0)
-        .padding(0.0, 0.0, 0.0, 0.0).build()
     // a fly-over: swoop down on the destination, then pull up to show the whole way there
     val end = route.points.last()
     val swoop =
@@ -260,6 +253,15 @@ fun GlowMapLayer(
     m.animateCamera(CameraUpdateFactory.newCameraPosition(swoop), 1800)
     kotlinx.coroutines.delay(2300)
     if (state.route === route && !state.navigating) {
+      // fitted flat and facing north, clear of the menu button on top and the mission card below,
+      // which has its final size by now
+      val side = w / 7
+      val top = (h * 0.14).toInt()
+      val bottom = (state.overlayBottomPx + h / 20).coerceIn(h / 5, h * 3 / 5)
+      val fit = m.getCameraForLatLngBounds(bounds, intArrayOf(side, top, side, bottom), 0.0, 0.0) ?: return@LaunchedEffect
+      val overview =
+        CameraPosition.Builder().target(fit.target).zoom(fit.zoom.coerceAtMost(17.0)).bearing(0.0).tilt(0.0)
+          .padding(0.0, 0.0, 0.0, 0.0).build()
       m.animateCamera(CameraUpdateFactory.newCameraPosition(overview), 1800)
     }
   }
@@ -298,10 +300,13 @@ fun GlowMapLayer(
     if (m != null && dest != null) {
       val spot = remember(cameraTick, dest) { m.projection.toScreenLocation(LatLng(dest.lat, dest.lon)) }
       val mission = remember(dest, state.favorites) { missionFor(dest, state.favorites) }
+      // by road, like the mission card, once there's a route; as the crow flies before that
+      val byRoad = state.guidance?.remaining ?: state.route?.distance
       val away =
-        location?.let {
-          formatDistance(distance(doubleArrayOf(it.longitude, it.latitude), doubleArrayOf(dest.lon, dest.lat)))
-        }
+        byRoad?.let(::formatDistance)
+          ?: location?.let {
+            formatDistance(distance(doubleArrayOf(it.longitude, it.latitude), doubleArrayOf(dest.lon, dest.lat)))
+          }
       val density = LocalDensity.current
       val half = with(density) { 48.dp.toPx() }
       val top = with(density) { 32.dp.toPx() }

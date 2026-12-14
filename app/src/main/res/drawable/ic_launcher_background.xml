@@ -1,22 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- a night street map: one bright cyan avenue and faint purple side streets -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-  xmlns:aapt="http://schemas.android.com/aapt"
   android:width="108dp"
   android:height="108dp"
   android:viewportWidth="108"
   android:viewportHeight="108">
-  <path android:fillColor="#0A0D1C" android:pathData="M0,0h108v108h-108z" />
-  <path android:pathData="M0,0h108v108h-108z">
-    <aapt:attr name="android:fillColor">
-      <gradient
-        android:centerX="54"
-        android:centerY="60"
-        android:gradientRadius="48"
-        android:type="radial">
-        <item android:color="#99C54BFF" android:offset="0" />
-        <item android:color="#33FF3FD0" android:offset="0.5" />
-        <item android:color="#00FF3FD0" android:offset="1" />
-      </gradient>
-    </aapt:attr>
-  </path>
+  <path android:fillColor="#0A0B1A" android:pathData="M0,0h108v108h-108z" />
+  <path android:pathData="M-5,30 L113,70" android:strokeColor="#2E3EE0FF" android:strokeWidth="7" />
+  <path android:pathData="M-5,30 L113,70" android:strokeColor="#B33EE0FF" android:strokeWidth="1.6" />
+  <path android:pathData="M22,-5 L40,113" android:strokeColor="#66B14DFF" android:strokeWidth="1.2" />
+  <path android:pathData="M86,-5 L70,113" android:strokeColor="#66B14DFF" android:strokeWidth="1.2" />
+  <path android:pathData="M-5,92 L113,98" android:strokeColor="#59B14DFF" android:strokeWidth="1.2" />
+  <path android:pathData="M-5,12 L113,20" android:strokeColor="#59B14DFF" android:strokeWidth="1.2" />
 </vector>

@@ -4,16 +4,17 @@
   android:height="108dp"
   android:viewportWidth="108"
   android:viewportHeight="108">
-  <!-- a glowing route that bends toward a white arrow -->
-  <path
-    android:pathData="M46,80 C46,64 52,56 60,48 C66,42 68,36 68,30"
-    android:strokeWidth="10"
-    android:strokeColor="#66FF3FD0"
-    android:strokeLineCap="round" />
-  <path
-    android:pathData="M46,80 C46,64 52,56 60,48 C66,42 68,36 68,30"
-    android:strokeWidth="4.5"
-    android:strokeColor="#FF3FD0"
-    android:strokeLineCap="round" />
-  <path android:fillColor="#FFFFFF" android:pathData="M68,22 L74,34 L68,31 L62,34 Z" />
+  <!-- a neon map pin planted on the map, the route gliding in along the ground -->
+  <path android:pathData="M8,100 C22,92 34,82 50,78" android:strokeColor="#38FF3FD0" android:strokeWidth="12" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M8,100 C22,92 34,82 50,78" android:strokeColor="#73FF3FD0" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M8,100 C22,92 34,82 50,78" android:strokeColor="#FFFF3FD0" android:strokeWidth="3.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M28,78 a26,7 0 1,0 52,0 a26,7 0 1,0 -52,0 Z" android:strokeColor="#4DFF3FD0" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M39,78 a15,4 0 1,0 30,0 a15,4 0 1,0 -30,0 Z" android:strokeColor="#BFFF3FD0" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M48,78 a6,1.8 0 1,0 12,0 a6,1.8 0 1,0 -12,0 Z" android:fillColor="#FF3FD0" />
+  <path android:pathData="M54,76 L37.55,47.5 A19,19 0 1,1 70.45,47.5 Z" android:strokeColor="#33FF3FD0" android:strokeWidth="10" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M54,76 L37.55,47.5 A19,19 0 1,1 70.45,47.5 Z" android:fillColor="#EB1A0D35" />
+  <path android:pathData="M54,76 L37.55,47.5 A19,19 0 1,1 70.45,47.5 Z" android:fillColor="#24FF3FD0" />
+  <path android:pathData="M54,76 L37.55,47.5 A19,19 0 1,1 70.45,47.5 Z" android:strokeColor="#6BFF3FD0" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M54,76 L37.55,47.5 A19,19 0 1,1 70.45,47.5 Z" android:strokeColor="#FFFF3FD0" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" />
+  <path android:pathData="M54,27 L62.5,46 L54,41.3 L45.5,46 Z" android:fillColor="#FFFFFF" />
 </vector>

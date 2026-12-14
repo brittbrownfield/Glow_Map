@@ -160,6 +160,13 @@ fun glowStyleJson(theme: MapTheme): String {
   val borderWidth =
     """["interpolate",["linear"],["zoom"],3,["match",["get","admin_level"],2,1.6,4,1,0.3],8,["match",["get","admin_level"],2,2.6,4,1.6,0.8],14,["match",["get","admin_level"],2,3.4,4,2.2,1.8]]"""
   val borderColor = p.borderLine ?: p.waterEdge
+  // light buildings sit a hair taller, so any overlapping pair never fights over one roof
+  val roof =
+    if (p.buildingLight != null) {
+      """["+",$height,["case",["==",["%",["floor",["/",["id"],10]],3],0],0.35,0]]"""
+    } else {
+      height
+    }
   val dark = """["interpolate",["linear"],$height,0,"${p.building}",60,"${p.buildingTop}"]"""
   // about one building in three is the light blue, picked from its map id so it never flickers
   val buildingColor =
@@ -202,11 +209,11 @@ fun glowStyleJson(theme: MapTheme): String {
     {"id":"border","type":"line","source":"omt","source-layer":"boundary","filter":$borderFilter,"paint":{"line-color":"$borderColor","line-width":$borderWidth,"line-dasharray":[3,2],"line-opacity":${if (p.borderLine != null) 0.75 else 0.45 + 0.3 * p.glow}}},
     {"id":"lights-glow","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightGlow}","line-width":9,"line-blur":7,"line-dasharray":[0,3.2],"line-opacity":${p.lights * 0.7}}},
     {"id":"lights","type":"line","source":"omt","source-layer":"transportation","minzoom":13,"filter":["in","class",$major,"minor"],"layout":{"line-cap":"round"},"paint":{"line-color":"${p.lightCore}","line-width":3,"line-dasharray":[0,7.5],"line-opacity":${p.lights}}},
-    {"id":"buildings","type":"fill-extrusion","source":"omt","source-layer":"building","minzoom":13,"paint":{
+    {"id":"buildings","type":"fill-extrusion","source":"omt","source-layer":"building","minzoom":13,"filter":["!=",["get","hide_3d"],true],"paint":{
       "fill-extrusion-color":$buildingColor,
-      "fill-extrusion-height":$height,
+      "fill-extrusion-height":$roof,
       "fill-extrusion-base":["coalesce",["get","render_min_height"],0],
-      "fill-extrusion-opacity":0.92}},
+      "fill-extrusion-opacity":1}},
     {"id":"street-label","type":"symbol","source":"omt","source-layer":"transportation_name","minzoom":15,"layout":{"symbol-placement":"line","text-field":["get","name"],"text-font":$font,"text-size":12,"text-max-angle":30},"paint":{"text-color":"${p.label}","text-opacity":0.75,"text-halo-color":"${p.labelHalo}","text-halo-width":1.5}},
     {"id":"highway-ref","type":"symbol","source":"omt","source-layer":"transportation_name","minzoom":8,"maxzoom":15,"filter":["all",["has","ref"],["in",["get","class"],["literal",["motorway","trunk"]]]],"layout":{"symbol-placement":"line","symbol-spacing":350,"text-field":["get","ref"],"text-font":["Noto Sans Bold"],"text-size":11,"text-rotation-alignment":"viewport","text-keep-upright":true},"paint":{"text-color":"#0e1226","text-halo-color":"$highway","text-halo-width":3}},
     {"id":"poi-glow","type":"circle","source":"omt","source-layer":"poi","minzoom":16,"filter":["all",["has","name"],["!",${pinFilter()}]],"paint":{"circle-radius":11,"circle-color":$poiColor,"circle-blur":1,"circle-opacity":${0.3 + 0.4 * p.glow}}},

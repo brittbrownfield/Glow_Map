@@ -882,7 +882,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
     }
   }
   AnimatedVisibility(open, enter = fadeIn(tween(250)), exit = fadeOut(tween(220))) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35F)).clickable(onClick = onClose))
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22F)).clickable(onClick = onClose))
   }
   AnimatedVisibility(
     open,
@@ -891,8 +891,9 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
   ) {
     Column(
       Modifier.fillMaxHeight()
-        .widthIn(max = 420.dp)
-        .fillMaxWidth(0.9F)
+        // a slim column, like a game's pause menu, with the map still showing beside it
+        .widthIn(max = 330.dp)
+        .fillMaxWidth(0.78F)
         .background(Brush.horizontalGradient(listOf(Color(0xF5161A28), Color(0xE81D2335))))
         // taps inside the panel stay inside it
         .pointerInput(Unit) { detectTapGestures {} }
@@ -911,28 +912,28 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
           shown.title.uppercase(),
           color = Color.White,
           fontFamily = Bebas,
-          fontSize = 46.sp,
+          fontSize = 36.sp,
           maxLines = 1,
-          modifier = Modifier.padding(start = 26.dp, top = 22.dp, bottom = 10.dp),
+          modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp),
         )
       }
       Row(Modifier.fillMaxSize()) {
         Column(
-          Modifier.width(72.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+          Modifier.width(58.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           menuTabs.forEach { item ->
             val selected = item == tab
-            val bar by animateDpAsState(if (selected) 40.dp else 0.dp, spring(dampingRatio = 0.6F, stiffness = Spring.StiffnessMedium), label = "bar")
+            val bar by animateDpAsState(if (selected) 32.dp else 0.dp, spring(dampingRatio = 0.6F, stiffness = Spring.StiffnessMedium), label = "bar")
             val tile by animateColorAsState(if (selected) Color.White.copy(alpha = 0.16F) else Color.Transparent, label = "tile")
             val tint by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.78F), label = "tint")
             val pop by animateFloatAsState(if (selected) 1.12F else 1F, spring(dampingRatio = 0.45F, stiffness = Spring.StiffnessMedium), label = "pop")
-            Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-              Box(Modifier.padding(start = 12.dp).width(4.dp).height(40.dp), contentAlignment = Alignment.Center) {
+            Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+              Box(Modifier.padding(start = 8.dp).width(4.dp).height(32.dp), contentAlignment = Alignment.Center) {
                 Box(Modifier.width(4.dp).height(bar).clip(RoundedCornerShape(2.dp)).background(item.color))
               }
               Box(
-                Modifier.padding(start = 4.dp).size(46.dp)
+                Modifier.padding(start = 4.dp).size(40.dp)
                   .pressClick(RoundedCornerShape(6.dp), squish = 0.88F) { tab = item }
                   .background(tile),
                 contentAlignment = Alignment.Center,
@@ -941,7 +942,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
                   painterResource(item.icon),
                   contentDescription = item.title,
                   tint = tint,
-                  modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop; scaleY = pop },
+                  modifier = Modifier.size(23.dp).graphicsLayer { scaleX = pop; scaleY = pop },
                 )
               }
             }
@@ -1080,14 +1081,14 @@ private fun MenuHeader(text: String) {
     text.uppercase(),
     color = Color.White,
     fontFamily = Bebas,
-    fontSize = 28.sp,
-    modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 2.dp),
+    fontSize = 22.sp,
+    modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 0.dp),
   )
 }
 
 @Composable
 private fun MenuNote(text: String) {
-  Text(text, color = Mute, fontSize = 15.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp))
+  Text(text, color = Mute, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, top = 12.dp))
 }
 
 /** One menu line: a round colored badge, a name and a hint, lit white when it's the top pick. */
@@ -1108,7 +1109,7 @@ private fun MenuRow(
   Column(Modifier.staggerIn(index)) {
     Row(
       Modifier.fillMaxWidth()
-        .height(62.dp)
+        .height(50.dp)
         .pressClick(RoundedCornerShape(3.dp), squish = 0.97F, onClick = onClick)
         .background(
           if (selected) {
@@ -1121,14 +1122,14 @@ private fun MenuRow(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Box(
-        Modifier.size(32.dp).clip(CircleShape).background(color).border(1.5.dp, Ink, CircleShape),
+        Modifier.size(26.dp).clip(CircleShape).background(color).border(1.5.dp, Ink, CircleShape),
         contentAlignment = Alignment.Center,
       ) {
-        Icon(painterResource(icon), null, tint = Ink, modifier = Modifier.size(18.dp))
+        Icon(painterResource(icon), null, tint = Ink, modifier = Modifier.size(15.dp))
       }
-      Spacer(Modifier.width(12.dp))
+      Spacer(Modifier.width(10.dp))
       Column(Modifier.weight(1F)) {
-        Text(label, color = text, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (detail.isNotBlank()) {
           Text(
             detail,
@@ -1149,7 +1150,7 @@ private fun MenuRow(
         )
       }
       if (chevron) {
-        Icon(painterResource(R.drawable.ic_chevron_right), null, tint = text, modifier = Modifier.size(26.dp))
+        Icon(painterResource(R.drawable.ic_chevron_right), null, tint = text, modifier = Modifier.size(20.dp))
       }
     }
     if (!selected) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08F)))

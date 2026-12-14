@@ -306,8 +306,9 @@ fun GlowMapLayer(
     val position =
       CameraPosition.Builder()
         .target(LatLng(here.latitude, here.longitude))
-        .zoom(if (nav) 16.8 else 15.5)
-        .tilt(if (nav) 60.0 else 40.0)
+        // browsing sits higher up and flatter, like a game's map screen
+        .zoom(if (nav) 16.8 else 14.8)
+        .tilt(if (nav) 60.0 else 30.0)
         .bearing(if (nav) state.heading else m.cameraPosition.bearing)
         .padding(0.0, height * (if (nav) 0.45 else 0.15), 0.0, 0.0)
         .build()

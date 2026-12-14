@@ -145,6 +145,11 @@ fun GlowMapLayer(
           return@addOnMapClickListener true
         }
         if (state.navigating) return@addOnMapClickListener false
+        // a tap on the map while search results are open just puts them away
+        if (state.resultsOpen && state.query.isNotBlank() && (state.results.isNotEmpty() || state.noResults)) {
+          state.closeResults()
+          return@addOnMapClickListener true
+        }
         val feature =
           m.queryRenderedFeatures(box, "place-pin", "poi-pin", "poi-dot", "poi-glow", "poi-label").firstOrNull()
             ?: run {

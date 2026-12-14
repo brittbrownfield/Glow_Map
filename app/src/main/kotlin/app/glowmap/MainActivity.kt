@@ -308,6 +308,10 @@ private fun ArrivalStat(label: String, value: String) {
 @Composable
 private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
   val focus = LocalFocusManager.current
+  // nearby lists from the menu stay in the menu; up here only what was typed shows
+  val showing = state.resultsOpen && state.category == null && state.query.isNotBlank()
+  BackHandler(enabled = showing && (state.results.isNotEmpty() || state.noResults)) { state.closeResults() }
+  LaunchedEffect(state.resultsOpen) { if (!state.resultsOpen) focus.clearFocus() }
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     state.picking?.let { kind ->
       Row(
@@ -348,8 +352,11 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
       trailingIcon = {
         when {
           state.searching -> CircularProgressIndicator(Modifier.size(22.dp), color = Pink, strokeWidth = 2.dp)
-          state.query.isNotEmpty() ->
-            Text("✕", color = Mute, fontSize = 18.sp, modifier = Modifier.clickable { state.clearSearch() }.padding(12.dp))
+          state.query.isNotEmpty() || state.results.isNotEmpty() ->
+            Text("✕", color = Mute, fontSize = 18.sp, modifier = Modifier.clickable {
+              focus.clearFocus()
+              state.clearSearch()
+            }.padding(12.dp))
           else -> Unit
         }
       },
@@ -373,7 +380,7 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
     if (note != null && state.query.isNotBlank() && !state.searching) {
       Text(note, color = Color.White, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().glass().padding(14.dp))
     }
-    if (state.noResults && state.query.isNotBlank() && !state.searching) {
+    if (showing && state.noResults && !state.searching) {
       Text(
         "No places match \"${state.query.trim()}\". Try the name only, like \"Grapevine Mills\", or a full address with the house number.",
         color = Color.White,
@@ -381,8 +388,11 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
         modifier = Modifier.fillMaxWidth().glass().padding(16.dp),
       )
     }
-    if (state.results.isNotEmpty()) {
-      LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp).glass()) {
+    if (showing && state.results.isNotEmpty()) {
+      LazyColumn(
+        Modifier.fillMaxWidth().heightIn(max = 380.dp).clip(RoundedCornerShape(22.dp))
+          .background(Color(0xF20E101E)).border(1.dp, GlassEdge, RoundedCornerShape(22.dp))
+      ) {
         items(state.results) { place ->
           val here = state.location
           Row(

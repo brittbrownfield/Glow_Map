@@ -253,8 +253,17 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   /** Searches as the text changes, once typing pauses. */
+  /** Whether the search results list is open; a tap on the map or Back puts it away. */
+  var resultsOpen by mutableStateOf(true)
+
+  fun closeResults() {
+    resultsOpen = false
+    noResults = false
+  }
+
   fun onQueryChange(text: String) {
     query = text
+    resultsOpen = true
     category = null
     noResults = false
     searchJob?.cancel()
@@ -291,6 +300,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   fun search() {
+    resultsOpen = true
     val text = query.trim()
     if (text.isEmpty()) return
     searchJob?.cancel()

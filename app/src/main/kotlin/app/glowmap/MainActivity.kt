@@ -872,6 +872,8 @@ private fun LookList(state: AppState) {
   SwatchRow("Route line", GlowColors.route) { state.setGlowColor(AppState.GlowPart.Route, it) }
   SwatchRow("Borders", GlowColors.border) { state.setGlowColor(AppState.GlowPart.Border, it) }
   SwatchRow("Road lights", GlowColors.lights) { state.setGlowColor(AppState.GlowPart.Lights, it) }
+  // which build this is, to check an update really installed
+  MenuNote("Glow Map build ${BuildConfig.VERSION_NAME.removePrefix("glow-")}")
 }
 
 @Composable

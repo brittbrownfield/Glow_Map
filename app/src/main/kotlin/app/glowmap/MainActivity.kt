@@ -13,6 +13,22 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -183,10 +199,28 @@ fun GlowApp(state: AppState) {
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       val guidance = state.guidance
-      when {
-        state.navigating && guidance != null -> TurnCard(guidance)
-        state.route == null && state.destination == null -> SearchPanel(state) { menuOpen = true }
-        else -> MenuButton { menuOpen = true }
+      val top: Any =
+        when {
+          state.navigating && guidance != null -> guidance
+          state.route == null && state.destination == null -> TopSlot.Search
+          else -> TopSlot.Menu
+        }
+      // cards drop in from the top edge and fade away, instead of popping
+      AnimatedContent(
+        top,
+        contentKey = { if (it is Guidance) "turn" else it },
+        transitionSpec = {
+          (slideInVertically(spring(dampingRatio = 0.8F, stiffness = Spring.StiffnessMediumLow)) { -it / 2 } + fadeIn(tween(220)))
+            .togetherWith(fadeOut(tween(140)))
+            .using(SizeTransform(clip = false))
+        },
+        label = "top",
+      ) { slot ->
+        when (slot) {
+          is Guidance -> TurnCard(slot)
+          TopSlot.Search -> SearchPanel(state) { menuOpen = true }
+          else -> MenuButton { menuOpen = true }
+        }
       }
     }
 
@@ -211,13 +245,17 @@ fun GlowApp(state: AppState) {
           SpeedLimitSign(it)
         }
         Spacer(Modifier.weight(1F))
-        if (!state.following && state.location != null) {
+        AnimatedVisibility(
+          !state.following && state.location != null,
+          enter = scaleIn(spring(dampingRatio = 0.6F)) + fadeIn(),
+          exit = scaleOut(tween(150)) + fadeOut(tween(150)),
+        ) {
           GlassButton("Recenter") { state.following = true }
         }
         if (state.navigating) {
           Spacer(Modifier.width(10.dp))
           Box(
-            Modifier.size(52.dp).glass(RoundedCornerShape(26.dp)).clickable { state.toggleMute() },
+            Modifier.size(52.dp).pressClick(CircleShape) { state.toggleMute() }.glass(RoundedCornerShape(26.dp)),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
@@ -229,16 +267,51 @@ fun GlowApp(state: AppState) {
           }
         }
       }
-      state.message?.let { Text(it, color = Color.White, modifier = Modifier.glass().padding(14.dp)) }
+      AnimatedContent(
+        state.message,
+        contentKey = { it != null },
+        transitionSpec = {
+          (slideInVertically { it / 2 } + fadeIn()).togetherWith(fadeOut(tween(200))).using(SizeTransform(clip = false))
+        },
+        label = "message",
+      ) { text ->
+        if (text != null) Text(text, color = Color.White, modifier = Modifier.glass().padding(14.dp))
+      }
       val guidance = state.guidance
       val candidate = state.pickCandidate
       val picking = state.picking
-      when {
-        candidate != null && picking != null -> ConfirmFavoriteCard(picking, candidate, state)
-        state.navigating && guidance != null -> TripBar(guidance, state.route, state.trafficError, onEnd = state::stop)
-        state.destination != null && !state.navigating ->
-          PreviewCard(state, onStart = state::start, onCancel = state::cancelPreview)
-        else -> Unit
+      val destination = state.destination
+      val bottom: Any =
+        when {
+          candidate != null && picking != null -> picking to candidate
+          state.navigating && guidance != null -> guidance
+          destination != null && !state.navigating -> PreviewSlot(destination, state.route)
+          else -> Unit
+        }
+      // the mission card and trip bar rise up from the bottom edge, and sink back down
+      AnimatedContent(
+        bottom,
+        contentKey = {
+          when (it) {
+            is Pair<*, *> -> "confirm"
+            is Guidance -> "trip"
+            is PreviewSlot -> it.place
+            else -> "none"
+          }
+        },
+        transitionSpec = {
+          (slideInVertically(spring(dampingRatio = 0.78F, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(tween(200)))
+            .togetherWith(slideOutVertically(tween(200)) { it } + fadeOut(tween(160)))
+            .using(SizeTransform(clip = false))
+        },
+        label = "bottom",
+      ) { slot ->
+        when (slot) {
+          is Pair<*, *> -> ConfirmFavoriteCard(slot.first as Favorite, slot.second as Place, state)
+          is Guidance -> TripBar(slot, state.route, state.trafficError, onEnd = state::stop)
+          is PreviewSlot -> PreviewCard(state, slot, onStart = state::start, onCancel = state::cancelPreview)
+          else -> Box(Modifier.fillMaxWidth())
+        }
       }
     }
 
@@ -246,6 +319,11 @@ fun GlowApp(state: AppState) {
     state.arrival?.let { done -> ArrivalScreen(done) { state.arrival = null } }
   }
 }
+
+private enum class TopSlot { Search, Menu }
+
+/** What the mission card shows, kept whole so it can slide away with its last route. */
+private data class PreviewSlot(val place: Place, val route: Route?)
 
 /** The end of a trip, game style: a big neon stamp with how long and how far. Tap to close. */
 @Composable
@@ -388,15 +466,21 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
         modifier = Modifier.fillMaxWidth().glass().padding(16.dp),
       )
     }
-    if (showing && state.results.isNotEmpty()) {
+    // the list drops open under the bar and folds back up, rows cascading in
+    AnimatedVisibility(
+      showing && state.results.isNotEmpty(),
+      enter = expandVertically(spring(dampingRatio = 0.85F, stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Top) + fadeIn(),
+      exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(180)),
+    ) {
+      val results = state.results
       LazyColumn(
         Modifier.fillMaxWidth().heightIn(max = 380.dp).clip(RoundedCornerShape(22.dp))
           .background(Color(0xF20E101E)).border(1.dp, GlassEdge, RoundedCornerShape(22.dp))
       ) {
-        items(state.results) { place ->
+        itemsIndexed(results) { i, place ->
           val here = state.location
           Row(
-            Modifier.fillMaxWidth().clickable {
+            Modifier.fillMaxWidth().staggerIn(i, results).clickable {
                 focus.clearFocus()
                 state.preview(place)
               }
@@ -426,6 +510,20 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
 
 @Composable
 private fun TurnCard(guidance: Guidance) {
+  AnimatedContent(
+    guidance,
+    contentKey = { it.step },
+    transitionSpec = {
+      (slideInHorizontally(spring(dampingRatio = 0.8F, stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn(tween(220)))
+        .togetherWith(slideOutHorizontally(tween(180)) { -it / 3 } + fadeOut(tween(150)))
+        .using(SizeTransform(clip = false))
+    },
+    label = "turn",
+  ) { g -> TurnCardBody(g) }
+}
+
+@Composable
+private fun TurnCardBody(guidance: Guidance) {
   Row(
     Modifier.fillMaxWidth().glass().padding(16.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -479,9 +577,9 @@ private fun TripBar(guidance: Guidance, route: Route?, trafficError: String?, on
 
 /** The destination as a mission card: a pink top edge, a big title and a line of banter. */
 @Composable
-private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Unit) {
-  val place = state.destination ?: return
-  val route = state.route
+private fun PreviewCard(state: AppState, slot: PreviewSlot, onStart: () -> Unit, onCancel: () -> Unit) {
+  val place = slot.place
+  val route = slot.route
   val mission = remember(place, state.favorites) { missionFor(place, state.favorites) }
   Column(
     Modifier.fillMaxWidth()
@@ -565,7 +663,7 @@ private fun PreviewCard(state: AppState, onStart: () -> Unit, onCancel: () -> Un
 
 @Composable
 private fun GlassButton(text: String, color: Color = Color.White, onClick: () -> Unit) {
-  Box(Modifier.glass(RoundedCornerShape(24.dp)).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 12.dp)) {
+  Box(Modifier.pressClick(RoundedCornerShape(24.dp), onClick = onClick).glass(RoundedCornerShape(24.dp)).padding(horizontal = 20.dp, vertical = 12.dp)) {
     Text(text, color = color, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
   }
 }
@@ -577,7 +675,7 @@ private fun ThemeChip(choice: ThemeChoice, theme: MapTheme, onClick: () -> Unit)
       ThemeChoice.Auto -> "Auto · ${theme.name}"
       else -> choice.name
     }
-  Box(Modifier.glass(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp)) {
+  Box(Modifier.pressClick(RoundedCornerShape(18.dp), onClick = onClick).glass(RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) {
     Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
   }
 }
@@ -599,10 +697,9 @@ private fun SpeedLimitSign(mph: Int) {
 @Composable
 private fun Chip(label: String, selected: Boolean, accent: Boolean = false, onClick: () -> Unit) {
   Box(
-    Modifier.clip(RoundedCornerShape(18.dp))
-      .background(if (selected) Pink else Glass)
+    Modifier.pressClick(RoundedCornerShape(18.dp), onClick = onClick)
+      .background(animateColorAsState(if (selected) Pink else Glass, label = "chip").value)
       .border(1.dp, if (selected || accent) Pink else GlassEdge, RoundedCornerShape(18.dp))
-      .clickable(onClick = onClick)
       .padding(horizontal = 16.dp, vertical = 9.dp)
   ) {
     Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -647,8 +744,8 @@ private fun laneAngle(way: String): Float =
 @Composable
 private fun Compass(bearing: Double, onClick: () -> Unit) {
   Box(
-    Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF0B0C14))
-      .border(2.dp, Color.White.copy(alpha = 0.85F), CircleShape).clickable(onClick = onClick),
+    Modifier.size(52.dp).pressClick(CircleShape, onClick = onClick).background(Color(0xFF0B0C14))
+      .border(2.dp, Color.White.copy(alpha = 0.85F), CircleShape),
     contentAlignment = Alignment.Center,
   ) {
     Canvas(Modifier.size(52.dp)) {
@@ -687,15 +784,20 @@ private fun Compass(bearing: Double, onClick: () -> Unit) {
 /** The current speed, big and round. The ring turns red over the limit. */
 @Composable
 private fun Speedometer(mph: Int, limit: Int?) {
+  val shown by animateIntAsState(mph, tween(700, easing = FastOutSlowInEasing), label = "mph")
   val over = limit != null && mph > limit + 2
-  val ring = if (over) Color(0xFFFF3B4E) else Pink.copy(alpha = 0.7F)
+  val ring by animateColorAsState(if (over) Color(0xFFFF3B4E) else Pink.copy(alpha = 0.7F), label = "ring")
+  val fill by animateColorAsState(if (over) Color(0xE0451018) else Glass, label = "fill")
+  // it swells a little while you're over the limit
+  val throb by animateFloatAsState(if (over) 1.08F else 1F, spring(dampingRatio = 0.35F, stiffness = Spring.StiffnessMediumLow), label = "throb")
   Column(
-    Modifier.size(64.dp).clip(CircleShape).background(if (over) Color(0xE0451018) else Glass)
+    Modifier.graphicsLayer { scaleX = throb; scaleY = throb }
+      .size(64.dp).clip(CircleShape).background(fill)
       .border(if (over) 3.dp else 2.dp, ring, CircleShape),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
-    Text("$mph", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
+    Text("$shown", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp)
     Text("mph", color = Mute, fontSize = 11.sp, lineHeight = 11.sp)
   }
 }
@@ -749,7 +851,7 @@ private fun MenuGlyph(modifier: Modifier = Modifier, color: Color = Color.White)
 
 @Composable
 private fun MenuButton(onClick: () -> Unit) {
-  Box(Modifier.size(52.dp).glass(RoundedCornerShape(26.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+  Box(Modifier.size(52.dp).pressClick(CircleShape, onClick = onClick).glass(RoundedCornerShape(26.dp)), contentAlignment = Alignment.Center) {
     MenuGlyph(Modifier.size(22.dp))
   }
 }
@@ -779,13 +881,13 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
       state.searchNearby(pick.kind)
     }
   }
-  AnimatedVisibility(open, enter = fadeIn(), exit = fadeOut()) {
+  AnimatedVisibility(open, enter = fadeIn(tween(250)), exit = fadeOut(tween(220))) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35F)).clickable(onClick = onClose))
   }
   AnimatedVisibility(
     open,
-    enter = slideInHorizontally { -it } + fadeIn(),
-    exit = slideOutHorizontally { -it } + fadeOut(),
+    enter = slideInHorizontally(spring(dampingRatio = 0.82F, stiffness = Spring.StiffnessMediumLow)) { -it } + fadeIn(tween(160)),
+    exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(200)),
   ) {
     Column(
       Modifier.fillMaxHeight()
@@ -797,14 +899,23 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
         .statusBarsPadding()
         .navigationBarsPadding()
     ) {
-      Text(
-        tab.title.uppercase(),
-        color = Color.White,
-        fontFamily = Bebas,
-        fontSize = 46.sp,
-        maxLines = 1,
-        modifier = Modifier.padding(start = 26.dp, top = 22.dp, bottom = 10.dp),
-      )
+      AnimatedContent(
+        tab,
+        transitionSpec = {
+          (slideInVertically(spring(dampingRatio = 0.7F, stiffness = Spring.StiffnessMedium)) { it / 2 } + fadeIn(tween(180)))
+            .togetherWith(slideOutVertically(tween(150)) { -it / 2 } + fadeOut(tween(120)))
+        },
+        label = "title",
+      ) { shown ->
+        Text(
+          shown.title.uppercase(),
+          color = Color.White,
+          fontFamily = Bebas,
+          fontSize = 46.sp,
+          maxLines = 1,
+          modifier = Modifier.padding(start = 26.dp, top = 22.dp, bottom = 10.dp),
+        )
+      }
       Row(Modifier.fillMaxSize()) {
         Column(
           Modifier.width(72.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
@@ -812,33 +923,42 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
         ) {
           menuTabs.forEach { item ->
             val selected = item == tab
+            val bar by animateDpAsState(if (selected) 40.dp else 0.dp, spring(dampingRatio = 0.6F, stiffness = Spring.StiffnessMedium), label = "bar")
+            val tile by animateColorAsState(if (selected) Color.White.copy(alpha = 0.16F) else Color.Transparent, label = "tile")
+            val tint by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.78F), label = "tint")
+            val pop by animateFloatAsState(if (selected) 1.12F else 1F, spring(dampingRatio = 0.45F, stiffness = Spring.StiffnessMedium), label = "pop")
             Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-              Box(
-                Modifier.padding(start = 12.dp).width(4.dp).height(40.dp)
-                  .background(if (selected) item.color else Color.Transparent)
-              )
+              Box(Modifier.padding(start = 12.dp).width(4.dp).height(40.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(4.dp).height(bar).clip(RoundedCornerShape(2.dp)).background(item.color))
+              }
               Box(
                 Modifier.padding(start = 4.dp).size(46.dp)
-                  .clip(RoundedCornerShape(6.dp))
-                  .background(if (selected) Color.White.copy(alpha = 0.16F) else Color.Transparent)
-                  .clickable { tab = item },
+                  .pressClick(RoundedCornerShape(6.dp), squish = 0.88F) { tab = item }
+                  .background(tile),
                 contentAlignment = Alignment.Center,
               ) {
                 Icon(
                   painterResource(item.icon),
                   contentDescription = item.title,
-                  tint = if (selected) Color.White else Color.White.copy(alpha = 0.78F),
-                  modifier = Modifier.size(28.dp),
+                  tint = tint,
+                  modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop; scaleY = pop },
                 )
               }
             }
           }
         }
-        Column(Modifier.weight(1F).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 14.dp, bottom = 24.dp)) {
-          when (val pick = tab) {
-            MenuTab.Places -> PlacesList(state, onClose)
-            is MenuTab.Nearby -> NearbyList(state, pick.kind, onClose)
-            MenuTab.Look -> LookList(state)
+        AnimatedContent(
+          tab,
+          modifier = Modifier.weight(1F).fillMaxHeight(),
+          transitionSpec = { fadeIn(tween(200, delayMillis = 60)).togetherWith(fadeOut(tween(120))) },
+          label = "list",
+        ) { pick ->
+          Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 14.dp, bottom = 24.dp)) {
+            when (pick) {
+              MenuTab.Places -> PlacesList(state, onClose)
+              is MenuTab.Nearby -> NearbyList(state, pick.kind, onClose)
+              MenuTab.Look -> LookList(state)
+            }
           }
         }
       }
@@ -860,6 +980,7 @@ private fun PlacesList(state: AppState, onClose: () -> Unit) {
       detail = place?.let { listOfNotNull(state.awayText(it), it.name).joinToString(" · ") }
         ?: "Tap to choose it",
       selected = i == 0 && place != null,
+      index = i,
       // changing Home or Work is its own step, never a stray tap
       action = if (place != null) "Change" else null,
       onAction = {
@@ -873,7 +994,7 @@ private fun PlacesList(state: AppState, onClose: () -> Unit) {
   }
   if (state.recents.isNotEmpty()) {
     MenuHeader("Recent")
-    state.recents.forEach { place ->
+    state.recents.forEachIndexed { r, place ->
       val kind = place.category()
       MenuRow(
         icon = kind?.icon() ?: R.drawable.ic_history,
@@ -882,6 +1003,7 @@ private fun PlacesList(state: AppState, onClose: () -> Unit) {
         detail = listOfNotNull(state.awayText(place), place.detail.ifBlank { null }).joinToString(" · "),
         selected = false,
         chevron = true,
+        index = r + 3,
       ) {
         onClose()
         state.preview(place)
@@ -915,6 +1037,7 @@ private fun NearbyList(state: AppState, kind: Category, onClose: () -> Unit) {
           detail = listOfNotNull(state.awayText(place), place.detail.ifBlank { null }).joinToString(" · "),
           selected = i == 0,
           chevron = true,
+          index = i,
         ) {
           onClose()
           state.preview(place)
@@ -939,6 +1062,7 @@ private fun LookList(state: AppState) {
       label = choice.name,
       detail = detail,
       selected = state.themeChoice == choice,
+      index = choice.ordinal,
     ) {
       state.chooseTheme(choice)
     }
@@ -976,15 +1100,16 @@ private fun MenuRow(
   selected: Boolean,
   chevron: Boolean = false,
   action: String? = null,
+  index: Int = 0,
   onAction: () -> Unit = {},
   onClick: () -> Unit,
 ) {
   val text = if (selected) Ink else Color.White
-  Column {
+  Column(Modifier.staggerIn(index)) {
     Row(
       Modifier.fillMaxWidth()
         .height(62.dp)
-        .clip(RoundedCornerShape(3.dp))
+        .pressClick(RoundedCornerShape(3.dp), squish = 0.97F, onClick = onClick)
         .background(
           if (selected) {
             Brush.horizontalGradient(listOf(Color.White, Color.White.copy(alpha = 0.93F), Color(0xC0A9AEBD)))
@@ -992,7 +1117,6 @@ private fun MenuRow(
             Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
           }
         )
-        .clickable(onClick = onClick)
         .padding(horizontal = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1036,7 +1160,7 @@ private fun MenuRow(
 @Composable
 private fun Prompt(label: String, filled: Boolean, onClick: () -> Unit, glyph: @Composable () -> Unit) {
   Row(
-    Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
+    Modifier.pressClick(RoundedCornerShape(4.dp), squish = 0.9F, onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
@@ -1072,6 +1196,7 @@ internal fun PlaceCallout(
 ) {
   Column(
     modifier
+      .popIn(place)
       .clip(RoundedCornerShape(4.dp))
       .background(Color(0xF21C2030))
       .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx())) }

@@ -67,6 +67,9 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
     <div class="hello"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
     <h1>Send a mission</h1>
 
+    <label for="name">Your name</label>
+    <input id="name" maxlength="40" autocomplete="given-name" autocapitalize="words" placeholder="Like Sarah, so they know it's you">
+
     <label for="need">What do you need?</label>
     <textarea id="need" maxlength="140" placeholder="Milk, and maybe bananas"></textarea>
     <div class="chips" id="quick" style="margin-top:12px"></div>
@@ -74,8 +77,6 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
     <label>When?</label>
     <div class="chips" id="when"></div>
 
-    <label for="name">Your name <span style="color:var(--mute);font-weight:400">(optional)</span></label>
-    <input id="name" maxlength="40" autocomplete="given-name" placeholder="Home base">
 
     <button class="send" id="send">Send mission</button>
     <div class="toast" id="toast" role="status"></div>
@@ -180,6 +181,7 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   });
   $("send").addEventListener("click", async () => {
     const text = $("need").value.trim().slice(0, 140);
+    if (!$("name").value.trim()) { toast("Add your name first, so they know it's from you.", true); $("name").focus(); return; }
     if (!text) { $("need").focus(); return; }
     const m = { t: "mission", id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, when, kind, from: $("name").value.trim().slice(0, 40), at: Date.now() };
     $("send").disabled = true;

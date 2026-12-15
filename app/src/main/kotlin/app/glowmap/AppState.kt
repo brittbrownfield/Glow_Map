@@ -234,8 +234,9 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val fresh = syncDispatch(context)
     sideMissions = storedSideMissions()
     fresh.firstOrNull()?.let {
-      message = "New side mission: ${it.text}"
-      if (navigating) speak("New side mission. ${it.text}")
+      val from = if (it.from.isBlank()) "" else " from ${it.from}"
+      message = "New side mission$from: ${it.text}"
+      if (navigating) speak("New side mission$from. ${it.text}")
     }
   }
 

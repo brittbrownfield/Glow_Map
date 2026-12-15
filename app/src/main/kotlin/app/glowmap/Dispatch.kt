@@ -165,12 +165,15 @@ fun notifyMission(context: Context, mission: SideMission) {
       Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
       PendingIntent.FLAG_IMMUTABLE,
     )
-  val who = mission.from.ifBlank { "Home base" }
+  val who = mission.from.trim()
+  val due = if (mission.due.isNotBlank()) " · ${mission.due.lowercase()}" else ""
+  val body = if (who.isBlank()) "${mission.text}$due" else "$who would appreciate this: ${mission.text}$due"
   val note =
     NotificationCompat.Builder(context, "missions")
       .setSmallIcon(R.drawable.ic_flag)
-      .setContentTitle("New side mission")
-      .setContentText("${mission.text}${if (mission.due.isNotBlank()) " · ${mission.due.lowercase()}" else ""} — from $who")
+      .setContentTitle(if (who.isBlank()) "New side mission" else "Side mission from $who")
+      .setContentText(body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setAutoCancel(true)
       .setContentIntent(open)

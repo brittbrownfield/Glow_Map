@@ -884,7 +884,11 @@ private fun MissionCard(m: SideMission, index: Int, onGo: () -> Unit, onDone: ()
       .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
   ) {
     Text(
-      (if (m.status == SideStatus.On) "ON IT · " else "SIDE MISSION · ") + "FROM ${m.from.ifBlank { "HOME BASE" }.uppercase()}",
+      when {
+        m.status == SideStatus.On -> "ON IT · FOR ${m.from.ifBlank { "HOME BASE" }.uppercase()}"
+        m.from.isBlank() -> "SIDE MISSION · FROM HOME BASE"
+        else -> "${m.from.uppercase()} WOULD APPRECIATE THIS"
+      },
       color = if (m.status == SideStatus.On) Color(0xFFFFC21A) else Mute,
       fontSize = 11.sp,
       fontWeight = FontWeight.SemiBold,

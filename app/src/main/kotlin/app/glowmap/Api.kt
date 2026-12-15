@@ -367,7 +367,7 @@ suspend fun openPlaceFacts(place: Place): OpenFacts? {
   if (place.name.isBlank()) return null
   // a forgiving name match: anything unusual (dots, apostrophes, ampersands) matches any letter
   val pattern = place.name.trim().replace(Regex("[^A-Za-z0-9 ]"), ".")
-  val around = "around:150,${place.lat},${place.lon}"
+  val around = "around:250,${place.lat},${place.lon}"
   val query = "[out:json][timeout:15];(nwr($around)[\"name\"~\"^$pattern$\",i];nwr($around)[\"brand\"~\"^$pattern$\",i];);out tags center 6;"
   val elements = runCatching { overpassJson(query).optJSONArray("elements") }.getOrNull()
   val here = doubleArrayOf(place.lon, place.lat)
@@ -439,6 +439,21 @@ suspend fun openPlaceFacts(place: Place): OpenFacts? {
             aboutSource = "Wikidata"
           }
         }
+      }
+    }
+  }
+
+  // a chain the map didn't tag with its brand: Wikipedia by name, if the page is about a business
+  if (about.isBlank()) {
+    val name = tag("brand").ifBlank { place.name.trim() }
+    runCatching {
+      val page = getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + URLEncoder.encode(name.replace(' ', '_'), "UTF-8"))
+      val what = page.optString("description").lowercase()
+      val business = Regex("restaurant|chain|company|retail|store|coffee|supermarket|pharmac|franchise|brand|gas station|bank|bakery|cafe|grocery|fast food|fast-food")
+      if (page.optString("type") == "standard" && business.containsMatchIn(what)) {
+        about = page.optString("extract").split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+        aboutSource = "Wikipedia"
+        if (logo == null) logo = page.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.isNotBlank() }
       }
     }
   }

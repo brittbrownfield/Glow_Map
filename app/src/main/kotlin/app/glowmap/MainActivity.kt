@@ -973,7 +973,8 @@ private fun PlaceDetails(place: Place) {
     // what it is: logo, kind of food or shop, rating, price
     val facts =
       listOfNotNull(
-        o?.cuisine?.ifBlank { null } ?: t?.category?.ifBlank { null },
+        // the card already says what kind of place it is; only say it again if it's more specific
+        (o?.cuisine?.ifBlank { null } ?: t?.category?.ifBlank { null })?.takeIf { !place.detail.contains(it, ignoreCase = true) },
         t?.let { tt -> tt.rating?.let { r -> "★ " + String.format(java.util.Locale.US, "%.1f", r) + if (tt.ratings > 0) " (${tt.ratings})" else "" } },
         t?.price?.ifBlank { null },
       )

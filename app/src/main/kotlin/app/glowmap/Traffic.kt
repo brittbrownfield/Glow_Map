@@ -492,11 +492,13 @@ private fun openingHours(json: JSONObject?): Pair<String?, Boolean?> {
   return "Closed · opens $day${say(next.first)}" to false
 }
 
-/** A photo from TomTom, as an image the app can draw. */
+/** A photo (TomTom or Wikimedia), as an image the app can draw. */
 suspend fun loadPhoto(url: String): android.graphics.Bitmap? =
   withContext(Dispatchers.IO) {
     runCatching {
       val connection = URL(url).openConnection() as HttpURLConnection
+      // Wikimedia turns away requests that don't say who's asking
+      connection.setRequestProperty("User-Agent", "GlowMap/1.0 (personal navigation app)")
       connection.connectTimeout = 15_000
       connection.readTimeout = 20_000
       try {

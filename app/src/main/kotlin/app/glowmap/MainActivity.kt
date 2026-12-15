@@ -949,50 +949,101 @@ private fun MissionCard(m: SideMission, index: Int, onGo: () -> Unit, onDone: ()
   }
 }
 
-/** Hours, rating, photos and links for a business, looked up when the card's Info is tapped. */
+/**
+ * What a place is and what it has, looked up when Info is tapped: OpenStreetMap's tags and
+ * Wikipedia for brands and landmarks, with TomTom's hours, rating and photos where it has them.
+ */
 @Composable
 private fun PlaceDetails(place: Place) {
   val context = LocalContext.current
-  val info by produceState<Result<PlaceInfo?>?>(null, place) { value = runCatching { tomtomPlaceInfo(place) } }
+  val tom by produceState<Result<PlaceInfo?>?>(null, place) { value = runCatching { tomtomPlaceInfo(place) } }
+  val free by produceState<Result<OpenFacts?>?>(null, place) { value = runCatching { openPlaceFacts(place) } }
   fun open(uri: String) {
     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))) }
   }
-  fun search(words: String) = open("https://www.google.com/search?q=" + java.net.URLEncoder.encode(words, "UTF-8"))
-  val town = place.detail.substringAfterLast(", ", place.detail)
-  Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    val got = info
-    if (got == null) {
+  Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    if (tom == null && free == null) {
       Text("Looking it up…", color = Mute, fontSize = 13.sp)
-    } else {
-      val i = got.getOrNull()
-      if (i == null) Text("No extra details for this one.", color = Mute, fontSize = 13.sp)
-      i?.let {
-        val facts =
-          listOfNotNull(
-            it.category.ifBlank { null },
-            it.rating?.let { r -> "★ " + String.format(java.util.Locale.US, "%.1f", r) + if (it.ratings > 0) " (${it.ratings})" else "" },
-            it.price.ifBlank { null },
-          )
-        if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = Color.White, fontSize = 14.sp)
-        it.hours?.let { h ->
-          Text(h, color = if (it.openNow == true) Color(0xFF5CFFB0) else Color(0xFFFF7A8A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        }
-        if (it.about.isNotBlank()) Text(it.about, color = Mute, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (it.photos.isNotEmpty()) {
-          Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            it.photos.forEach { url -> PlacePhoto(url) }
-          }
-        }
-      }
-      // the links: whatever's known, plus a menu or a web search
-      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val food = place.category() == Category.Food || place.category() == Category.Coffee
-        if (food) InfoLink("Menu") { search("${place.name} $town menu") }
-        i?.phone?.takeIf { it.isNotBlank() }?.let { phone -> InfoLink("Call") { open("tel:" + phone.filter { c -> c.isDigit() || c == '+' }) } }
-        i?.website?.takeIf { it.isNotBlank() }?.let { site -> InfoLink("Website") { open(site) } }
-        InfoLink("Photos & reviews") { search("${place.name} $town") }
+      return@Column
+    }
+    val t = tom?.getOrNull()
+    val o = free?.getOrNull()
+    val still = tom == null || free == null
+
+    // what it is: logo, kind of food or shop, rating, price
+    val facts =
+      listOfNotNull(
+        o?.cuisine?.ifBlank { null } ?: t?.category?.ifBlank { null },
+        t?.let { tt -> tt.rating?.let { r -> "★ " + String.format(java.util.Locale.US, "%.1f", r) + if (tt.ratings > 0) " (${tt.ratings})" else "" } },
+        t?.price?.ifBlank { null },
+      )
+    if (facts.isNotEmpty() || o?.logo != null) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        o?.logo?.let { PlaceImage(it, Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)).background(Color.White), ContentScale.Fit) }
+        if (o?.logo != null) Spacer(Modifier.width(8.dp))
+        Text(facts.joinToString(" · "), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
       }
     }
+    // hours: TomTom says open or closed right now; the map's hours are the fallback
+    if (t?.hours != null) {
+      Text(t.hours, color = if (t.openNow == true) Color(0xFF5CFFB0) else Color(0xFFFF7A8A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    } else if (!o?.hours.isNullOrBlank()) {
+      Text(o!!.hours, color = Color.White.copy(alpha = 0.85F), fontSize = 13.sp)
+    }
+    // the good-to-knows
+    if (!o?.tags.isNullOrEmpty()) {
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        o!!.tags.forEach { label ->
+          Text(
+            label,
+            color = Ink,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFDDE3F5)).padding(horizontal = 9.dp, vertical = 4.dp),
+          )
+        }
+      }
+    }
+    val photos = listOfNotNull(o?.photo) + t?.photos.orEmpty()
+    if (photos.isNotEmpty()) {
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        photos.forEach { url ->
+          PlaceImage(url, Modifier.width(132.dp).height(92.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.08F)), ContentScale.Crop)
+        }
+      }
+    }
+    val about = o?.about?.ifBlank { null } ?: t?.about?.ifBlank { null }
+    if (about != null) {
+      var more by remember(place) { mutableStateOf(false) }
+      Text(
+        about,
+        color = Color.White.copy(alpha = 0.8F),
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
+        maxLines = if (more) 8 else 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.clickable { more = !more },
+      )
+    }
+    if (still) Text("Looking for more…", color = Mute, fontSize = 12.sp)
+    else if (facts.isEmpty() && t?.hours == null && o?.hours.isNullOrBlank() && o?.tags.isNullOrEmpty() && photos.isEmpty() && about == null) {
+      Text("No details for this one yet.", color = Mute, fontSize = 13.sp)
+    }
+
+    // the links that are really known; nothing that just searches the web
+    val phone = t?.phone?.ifBlank { null } ?: o?.phone?.ifBlank { null }
+    val site = t?.website?.ifBlank { null } ?: o?.website?.ifBlank { null }
+    val menu = o?.menu?.ifBlank { null }
+    if (phone != null || site != null || menu != null) {
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        menu?.let { InfoLink("Menu") { open(if (it.startsWith("http")) it else "https://$it") } }
+        phone?.let { InfoLink("Call") { open("tel:" + it.filter { c -> c.isDigit() || c == '+' }) } }
+        site?.let { InfoLink("Website") { open(it) } }
+      }
+    }
+    // the open sources ask for credit
+    val credit = listOfNotNull(if (o != null) "OpenStreetMap" else null, o?.aboutSource?.ifBlank { null }, if (t != null) "TomTom" else null)
+    if (credit.isNotEmpty()) Text("Info from " + credit.joinToString(", "), color = Mute.copy(alpha = 0.7F), fontSize = 11.sp)
   }
 }
 
@@ -1012,10 +1063,10 @@ private fun InfoLink(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PlacePhoto(url: String) {
-  val photo by produceState<android.graphics.Bitmap?>(null, url) { value = loadPhoto(url) }
-  Box(Modifier.width(132.dp).height(92.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.08F))) {
-    photo?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+private fun PlaceImage(url: String, modifier: Modifier, scale: ContentScale) {
+  val image by produceState<android.graphics.Bitmap?>(null, url) { value = loadPhoto(url) }
+  Box(modifier) {
+    image?.let { Image(it.asImageBitmap(), null, contentScale = scale, modifier = Modifier.fillMaxSize()) }
   }
 }
 

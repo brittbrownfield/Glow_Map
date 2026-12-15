@@ -343,3 +343,133 @@ suspend fun searchAddress(text: String, town: Town?): List<Place> {
   failure?.let { throw it }
   return emptyList()
 }
+
+// ---- open facts about a place: OpenStreetMap's tags, and Wikidata / Wikipedia for brands and landmarks ----
+
+class OpenFacts(
+  /** A sentence or two about the place, or about its brand for a chain. */
+  val about: String,
+  /** Where [about] came from, for the credit line: "Wikipedia" or "Wikidata". */
+  val aboutSource: String,
+  val logo: String?,
+  val photo: String?,
+  val cuisine: String,
+  /** Short things worth knowing: "Drive-through", "Outdoor seating", "Wi-Fi"... */
+  val tags: List<String>,
+  val hours: String,
+  val phone: String,
+  val website: String,
+  val menu: String,
+)
+
+/** The map's own tags for a place, found by name around its spot, plus what Wikidata knows. */
+suspend fun openPlaceFacts(place: Place): OpenFacts? {
+  if (place.name.isBlank()) return null
+  // a forgiving name match: anything unusual (dots, apostrophes, ampersands) matches any letter
+  val pattern = place.name.trim().replace(Regex("[^A-Za-z0-9 ]"), ".")
+  val around = "around:150,${place.lat},${place.lon}"
+  val query = "[out:json][timeout:15];(nwr($around)[\"name\"~\"^$pattern$\",i];nwr($around)[\"brand\"~\"^$pattern$\",i];);out tags center 6;"
+  val elements = runCatching { overpassJson(query).optJSONArray("elements") }.getOrNull()
+  val here = doubleArrayOf(place.lon, place.lat)
+  val best =
+    elements?.let { list ->
+      (0 until list.length()).mapNotNull { list.optJSONObject(it) }.minByOrNull { e ->
+        val c = e.optJSONObject("center")
+        val lat = c?.optDouble("lat") ?: e.optDouble("lat")
+        val lon = c?.optDouble("lon") ?: e.optDouble("lon")
+        if (lat.isNaN() || lon.isNaN()) Double.MAX_VALUE else distance(here, doubleArrayOf(lon, lat))
+      }
+    }
+  val t = best?.optJSONObject("tags") ?: JSONObject()
+  fun tag(vararg keys: String) = keys.firstNotNullOfOrNull { k -> t.optString(k).takeIf { it.isNotBlank() } }.orEmpty()
+  fun yes(key: String) = t.optString(key) in setOf("yes", "only", "designated")
+
+  val tags = buildList {
+    if (t.optString("opening_hours") == "24/7") add("Open 24 hours")
+    if (yes("drive_through")) add("Drive-through")
+    if (t.optString("takeaway") == "only") add("Takeout only") else if (yes("takeaway")) add("Takeout")
+    if (yes("delivery")) add("Delivery")
+    if (yes("outdoor_seating")) add("Outdoor seating")
+    if (yes("diet:vegan")) add("Vegan options") else if (yes("diet:vegetarian")) add("Vegetarian options")
+    if (yes("diet:gluten_free")) add("Gluten-free options")
+    if (t.optString("internet_access") in setOf("wlan", "yes", "wifi")) add("Wi-Fi")
+    if (yes("wheelchair")) add("Wheelchair accessible") else if (t.optString("wheelchair") == "limited") add("Partly accessible")
+    if (yes("compressed_air")) add("Air pump")
+    if (yes("car_wash")) add("Car wash")
+    if (yes("fuel:diesel")) add("Diesel")
+    if (yes("atm")) add("ATM inside")
+    if (yes("self_checkout")) add("Self checkout")
+    if (yes("toilets")) add("Restrooms")
+    if (t.optString("payment:cash") == "no") add("Card only")
+  }
+  val cuisine =
+    tag("cuisine").split(';').map { it.trim().replace('_', ' ').replaceFirstChar { c -> c.uppercase() } }.filter { it.isNotBlank() }.joinToString(", ")
+
+  // Wikidata: the place itself when it's notable, otherwise its brand
+  var about = ""
+  var aboutSource = ""
+  var logo: String? = null
+  var photo: String? = null
+  for (id in listOf(tag("wikidata"), tag("brand:wikidata")).filter { Regex("Q\\d+").matches(it) }) {
+    runCatching {
+      val entity =
+        getJson("https://www.wikidata.org/w/api.php?action=wbgetentities&ids=$id&props=descriptions%7Cclaims%7Csitelinks&languages=en&sitefilter=enwiki&format=json")
+          .optJSONObject("entities")?.optJSONObject(id) ?: return@runCatching
+      fun file(prop: String) =
+        entity.optJSONObject("claims")?.optJSONArray(prop)?.optJSONObject(0)?.optJSONObject("mainsnak")
+          ?.optJSONObject("datavalue")?.optString("value")?.takeIf { it.isNotBlank() }
+      fun commons(name: String) = "https://commons.wikimedia.org/wiki/Special:FilePath/" + URLEncoder.encode(name.replace(' ', '_'), "UTF-8") + "?width=320"
+      val isPlace = id == tag("wikidata")
+      if (isPlace) file("P18")?.let { photo = commons(it) }
+      if (logo == null) file("P154")?.let { logo = commons(it) }
+      if (about.isBlank()) {
+        val title = entity.optJSONObject("sitelinks")?.optJSONObject("enwiki")?.optString("title")
+        val extract =
+          title?.let {
+            runCatching {
+              getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + URLEncoder.encode(it.replace(' ', '_'), "UTF-8")).optString("extract")
+            }.getOrNull()
+          }
+        if (!extract.isNullOrBlank()) {
+          about = extract.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+          aboutSource = "Wikipedia"
+        } else {
+          entity.optJSONObject("descriptions")?.optJSONObject("en")?.optString("value")?.takeIf { it.isNotBlank() }?.let {
+            about = it.replaceFirstChar { c -> c.uppercase() }
+            aboutSource = "Wikidata"
+          }
+        }
+      }
+    }
+  }
+
+  val website = tag("website", "contact:website", "brand:website").let { if (it.isNotBlank() && !it.startsWith("http")) "https://$it" else it }
+  val facts =
+    OpenFacts(
+      about = about,
+      aboutSource = aboutSource,
+      logo = logo,
+      photo = photo,
+      cuisine = cuisine,
+      tags = tags,
+      hours = prettyHours(tag("opening_hours")),
+      phone = tag("phone", "contact:phone"),
+      website = website,
+      menu = tag("website:menu", "contact:menu", "menu:url"),
+    )
+  return if (best == null && about.isBlank()) null else facts
+}
+
+/** OpenStreetMap's hours ("Mo-Fr 06:00-22:00; Sa,Su 07:00-23:00") in words people read. */
+private fun prettyHours(raw: String): String {
+  if (raw.isBlank() || raw == "24/7") return ""
+  val days = mapOf("Mo" to "Mon", "Tu" to "Tue", "We" to "Wed", "Th" to "Thu", "Fr" to "Fri", "Sa" to "Sat", "Su" to "Sun", "PH" to "Holidays")
+  var text = Regex("\\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\\b").replace(raw) { days.getValue(it.value) }
+  text = Regex("(\\d{1,2}):(\\d{2})").replace(text) { m ->
+    val h = m.groupValues[1].toInt() % 24
+    val min = m.groupValues[2]
+    val h12 = if (h % 12 == 0) 12 else h % 12
+    h12.toString() + (if (min == "00") "" else ":$min") + if (h < 12) " am" else " pm"
+  }
+  return text.replace(";", " ·").replace(",", ", ").replace("off", "closed").replace(Regex("\\s+"), " ").trim()
+}

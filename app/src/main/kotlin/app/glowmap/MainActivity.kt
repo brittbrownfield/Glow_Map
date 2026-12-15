@@ -978,18 +978,21 @@ private fun PlaceDetails(place: Place) {
         t?.let { tt -> tt.rating?.let { r -> "★ " + String.format(java.util.Locale.US, "%.1f", r) + if (tt.ratings > 0) " (${tt.ratings})" else "" } },
         t?.price?.ifBlank { null },
       )
-    if (facts.isNotEmpty() || o?.logo != null) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        o?.logo?.let { PlaceImage(it, Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)).background(Color.White), ContentScale.Fit) }
-        if (o?.logo != null) Spacer(Modifier.width(8.dp))
-        Text(facts.joinToString(" · "), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    // the brand's logo beside what it is and whether it's open
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      o?.logo?.let {
+        PlaceImage(it, Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(3.dp), ContentScale.Fit)
+        Spacer(Modifier.width(10.dp))
       }
-    }
-    // hours: TomTom says open or closed right now; the map's hours are the fallback
-    if (t?.hours != null) {
-      Text(t.hours, color = if (t.openNow == true) Color(0xFF5CFFB0) else Color(0xFFFF7A8A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    } else if (!o?.hours.isNullOrBlank()) {
-      Text(o!!.hours, color = Color.White.copy(alpha = 0.85F), fontSize = 13.sp)
+      Column {
+        if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        // hours: TomTom says open or closed right now; the map's hours are the fallback
+        if (t?.hours != null) {
+          Text(t.hours, color = if (t.openNow == true) Color(0xFF5CFFB0) else Color(0xFFFF7A8A), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        } else if (!o?.hours.isNullOrBlank()) {
+          Text(o!!.hours, color = Color.White.copy(alpha = 0.85F), fontSize = 13.sp)
+        }
+      }
     }
     // the good-to-knows
     if (!o?.tags.isNullOrEmpty()) {

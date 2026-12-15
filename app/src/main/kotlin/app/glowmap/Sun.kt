@@ -28,8 +28,8 @@ internal fun sunTimes(nowMs: Long, lat: Double, lon: Double): Pair<Long, Long>? 
 }
 
 /**
- * Day between an hour after sunrise and an hour before sunset, dusk around sunrise and sunset,
- * night otherwise. Without a location, the clock decides.
+ * Day from 20 minutes after sunrise to half an hour before sunset, dusk around sunrise and
+ * sunset, night otherwise. Without a location, the clock decides.
  */
 internal fun themeFor(nowMs: Long, lat: Double?, lon: Double?): MapTheme {
   if (lat == null || lon == null) {
@@ -44,9 +44,9 @@ internal fun themeFor(nowMs: Long, lat: Double?, lon: Double?): MapTheme {
     sunTimes(nowMs, lat, lon)
       ?: return if (lat * (java.time.LocalDate.now().monthValue - 6.5) < 0) MapTheme.Day else MapTheme.Night
   return when {
-    nowMs in (rise + 60 * MINUTE)..(set - 60 * MINUTE) -> MapTheme.Day
-    nowMs in (rise - 30 * MINUTE)..(rise + 60 * MINUTE) -> MapTheme.Dusk
-    nowMs in (set - 60 * MINUTE)..(set + 30 * MINUTE) -> MapTheme.Dusk
+    nowMs in (rise + 20 * MINUTE)..(set - 30 * MINUTE) -> MapTheme.Day
+    nowMs in (rise - 30 * MINUTE)..(rise + 20 * MINUTE) -> MapTheme.Dusk
+    nowMs in (set - 30 * MINUTE)..(set + 30 * MINUTE) -> MapTheme.Dusk
     else -> MapTheme.Night
   }
 }

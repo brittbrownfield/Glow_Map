@@ -65,6 +65,8 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.style.sources.VectorSource
@@ -233,13 +235,24 @@ fun GlowMapLayer(
     onDispose { state.placesOnMap = null }
   }
 
-  // place pins stay off the screen while driving, so the route stands out
+  // while driving only the stops that matter on the road stay up: gas, charging, food and coffee
   LaunchedEffect(style, state.navigating) {
     val s = style ?: return@LaunchedEffect
-    val shown = if (state.navigating) Property.NONE else Property.VISIBLE
-    listOf("place-pin", "poi-pin", "poi-glow", "poi-dot", "poi-label").forEach {
-      s.getLayer(it)?.setProperties(PropertyFactory.visibility(shown))
+    val nav = state.navigating
+    val hidden = if (nav) Property.NONE else Property.VISIBLE
+    listOf("poi-glow", "poi-dot", "poi-label").forEach {
+      s.getLayer(it)?.setProperties(PropertyFactory.visibility(hidden))
     }
+    (s.getLayer("poi-pin") as? SymbolLayer)?.setFilter(
+      Expression.raw(
+        if (nav) """["all",["has","name"],["any",["match",["get","class"],["fuel","fast_food","restaurant","cafe"],true,false],["==",["get","subclass"],"charging_station"]]]"""
+        else """["all",["has","name"],${pinFilter()}]"""
+      )
+    )
+    (s.getLayer("place-pin") as? SymbolLayer)?.setFilter(
+      if (nav) Expression.raw("""["match",["get","pin"],["pin-gas","pin-ev","pin-food","pin-coffee"],true,false]""")
+      else Expression.literal(true)
+    )
   }
 
   // where the map was looking before a preview, to go back to if it's cancelled

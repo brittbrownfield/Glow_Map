@@ -139,7 +139,7 @@ fun glowStyleJson(theme: MapTheme): String {
   // city names glow in the border color at dusk and night, and sit on a dark outline by day
   val cityHalo = if (p.glow > 0.6) p.waterEdge else "#3a2f4a"
   // slow roads glow amber, jammed ones red; free-flowing roads stay as they are
-  val jamColor = """["step",["get","level"],"#ffb347",2,"#ff8a3d",3,"#ff2d55"]"""
+  val jamColor = """["step",["get","level"],"#ffc21a",2,"#ff7a1a",3,"#ff1f3d"]"""
   val flowColor = """["step",["coalesce",["get","traffic_level"],1],"#ff2d55",0.4,"#ffb347",0.75,"rgba(0,0,0,0)"]"""
   val flowFilter = """["<",["coalesce",["get","traffic_level"],1],0.75]"""
   val trafficSource =
@@ -229,9 +229,9 @@ $trafficLayers    {"id":"incident-pin","type":"symbol","source":"incidents","min
     {"id":"route-halo","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":56,"line-blur":40,"line-opacity":${0.35 + 0.45 * p.glow}}},
     {"id":"route-edge","type":"line","source":"route",$round,"paint":{"line-color":"#ffffff","line-width":24,"line-opacity":${0.35 + 0.4 * (1 - p.glow)}}},
     {"id":"route","type":"line","source":"route",$round,"paint":{"line-color":"${p.route}","line-width":18}},
+    {"id":"jam-glow","type":"line","source":"jams",$round,"paint":{"line-color":$jamColor,"line-width":26,"line-blur":10,"line-opacity":0.5}},
+    {"id":"jam","type":"line","source":"jams",$round,"paint":{"line-color":$jamColor,"line-width":18}},
     {"id":"route-core","type":"line","source":"route",$round,"paint":{"line-color":"#ffd0f2","line-width":5,"line-opacity":0.8}},
-    {"id":"jam-glow","type":"line","source":"jams",$round,"paint":{"line-color":$jamColor,"line-width":16,"line-blur":10,"line-opacity":0.7}},
-    {"id":"jam","type":"line","source":"jams",$round,"paint":{"line-color":$jamColor,"line-width":7}},
     {"id":"dest-halo","type":"circle","source":"dest","paint":{"circle-radius":22,"circle-color":"${p.route}","circle-blur":1,"circle-opacity":0.8}},
     {"id":"dest","type":"circle","source":"dest","paint":{"circle-radius":8,"circle-color":"#ffffff","circle-stroke-color":"${p.route}","circle-stroke-width":4}}
   ]

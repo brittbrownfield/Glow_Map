@@ -278,6 +278,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       TextToSpeech(context) { status ->
         if (status == TextToSpeech.SUCCESS) {
           tts?.language = Locale.US
+          // spoken as directions, so music dips under them instead of stopping
+          tts?.setAudioAttributes(voiceAttributes)
+          tts?.setOnUtteranceProgressListener(
+            object : android.speech.tts.UtteranceProgressListener() {
+              override fun onStart(utteranceId: String?) {}
+
+              override fun onDone(utteranceId: String?) = releaseVoiceFocus()
+
+              @Deprecated("Deprecated in Java")
+              override fun onError(utteranceId: String?) = releaseVoiceFocus()
+            }
+          )
           ttsReady = true
         }
       }
@@ -962,6 +974,8 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val here = location ?: return
     destination?.let { addRecent(it) }
     navigating = true
+    // keeps location and spoken turns coming while another app is open or the screen is off
+    NavService.start(context)
     following = true
     arrival = null
     tripStartedAt = System.currentTimeMillis()
@@ -1080,9 +1094,25 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     if (muted) tts?.stop()
   }
 
+  private val voiceAttributes =
+    android.media.AudioAttributes.Builder()
+      .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+      .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+      .build()
+
+  private val voiceFocus =
+    android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+      .setAudioAttributes(voiceAttributes)
+      .build()
+
+  private fun releaseVoiceFocus() {
+    runCatching { context.getSystemService(android.media.AudioManager::class.java)?.abandonAudioFocusRequest(voiceFocus) }
+  }
+
   private fun speak(text: String) {
-    if (muted) return
-    if (ttsReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, text.hashCode().toString())
+    if (muted || !ttsReady) return
+    runCatching { context.getSystemService(android.media.AudioManager::class.java)?.requestAudioFocus(voiceFocus) }
+    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, text.hashCode().toString())
   }
 
   fun close() {

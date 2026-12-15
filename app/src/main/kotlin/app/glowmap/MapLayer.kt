@@ -522,15 +522,19 @@ fun GlowMapLayer(
         onClose = state::clearSelection,
         modifier =
           Modifier.layout { measurable, constraints ->
-              val card = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+              val top = with(density) { 130.dp.toPx() }
+              // the card stays between the search bar and the buttons at the bottom; a tall one scrolls
+              val bottom = constraints.maxHeight - maxOf(state.overlayBottomPx.toFloat(), with(density) { 120.dp.toPx() })
+              val room = (bottom - top).roundToInt().coerceAtLeast(0)
+              val card = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = room))
               layout(constraints.maxWidth, constraints.maxHeight) {
                 val margin = with(density) { 12.dp.toPx() }
                 val pin = with(density) { 50.dp.toPx() }
-                val top = with(density) { 130.dp.toPx() }
                 val x = (spot.x - card.width / 2).coerceIn(margin, (constraints.maxWidth - card.width - margin).coerceAtLeast(margin))
                 // above the pin, like a game's callout; below it when there's no room up top
                 var y = spot.y - card.height - pin
                 if (y < top) y = spot.y + with(density) { 16.dp.toPx() }
+                y = y.coerceIn(top, (bottom - card.height).coerceAtLeast(top))
                 card.place(x.roundToInt(), y.roundToInt())
               }
             }

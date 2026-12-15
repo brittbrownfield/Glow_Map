@@ -1515,6 +1515,7 @@ internal fun PlaceCallout(
       .background(Color(0xF21C2030))
       .drawBehind { drawRect(Pink, size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx())) }
       .pointerInput(Unit) { detectTapGestures {} }
+      .verticalScroll(rememberScrollState())
       .padding(top = 3.dp)
   ) {
     Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {

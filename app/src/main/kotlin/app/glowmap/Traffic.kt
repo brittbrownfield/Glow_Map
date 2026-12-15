@@ -503,9 +503,36 @@ suspend fun loadPhoto(url: String): android.graphics.Bitmap? =
       connection.readTimeout = 20_000
       try {
         if (connection.responseCode !in 200..299) null
-        else connection.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+        else {
+          val whole = connection.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+          val across = url.substringAfter("#pano=", "").toDoubleOrNull()
+          if (whole == null || across == null) whole else panoSlice(whole, across)
+        }
       } finally {
         connection.disconnect()
       }
     }.getOrNull()
   }
+
+/**
+ * The part of a 360° photo facing one way: a 90° slice centred at [across] (0 to 1 along the
+ * picture), and only the middle band, so neither the sky nor the car's hood fills it.
+ */
+private fun panoSlice(pano: android.graphics.Bitmap, across: Double): android.graphics.Bitmap {
+  val w = pano.width
+  val h = pano.height
+  val sliceW = w / 4
+  val top = (h * 0.30).toInt()
+  val sliceH = (h * 0.40).toInt().coerceAtLeast(1)
+  val left = ((across * w).toInt() - sliceW / 2 + w) % w
+  val out = android.graphics.Bitmap.createBitmap(sliceW, sliceH, android.graphics.Bitmap.Config.ARGB_8888)
+  val canvas = android.graphics.Canvas(out)
+  // the slice can run off the right edge and carry on from the left
+  val first = minOf(sliceW, w - left)
+  canvas.drawBitmap(pano, android.graphics.Rect(left, top, left + first, top + sliceH), android.graphics.Rect(0, 0, first, sliceH), null)
+  if (first < sliceW) {
+    canvas.drawBitmap(pano, android.graphics.Rect(0, top, sliceW - first, top + sliceH), android.graphics.Rect(first, 0, sliceW, sliceH), null)
+  }
+  pano.recycle()
+  return out
+}

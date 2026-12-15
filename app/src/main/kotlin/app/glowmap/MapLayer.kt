@@ -227,7 +227,10 @@ fun GlowMapLayer(
             val sub = runCatching { feature.getStringProperty("subclass") }.getOrNull()
             val cls = runCatching { feature.getStringProperty("class") }.getOrNull().orEmpty()
             val label = (sub ?: cls).replace('_', ' ').replaceFirstChar { it.uppercase() }
-            Place(name, label, point.latitude(), point.longitude(), if (sub == "charging_station") sub else cls)
+            // the map's "grocery" class also holds department stores and malls: those are shops
+            val shopping = sub != null && listOf("department", "mall", "clothes", "shoes", "variety", "gift", "furniture").any { it in sub }
+            val kindHere = if (sub == "charging_station") sub else if (shopping) "shop" else cls
+            Place(name, label, point.latitude(), point.longitude(), kindHere)
               .takeIf { it.category() == kind }
           }
         }

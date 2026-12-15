@@ -287,6 +287,7 @@ private fun placesFrom(json: JSONObject): List<Place> {
         position.getDouble("lat"),
         position.getDouble("lon"),
         kindOf(poi),
+        result.optString("id"),
       )
     } else {
       // a street address rather than a business
@@ -391,3 +392,118 @@ suspend fun tomtomReverse(lat: Double, lon: Double): Pair<Place, Town>? {
     )
   return place to Town(city, state, zip)
 }
+
+// ---- a closer look at a business: hours, phone, rating, photos ----
+
+class PlaceInfo(
+  val category: String,
+  val hours: String?,
+  val openNow: Boolean?,
+  val phone: String,
+  val website: String,
+  val rating: Double?,
+  val ratings: Int,
+  val price: String,
+  val photos: List<String>,
+  val about: String,
+)
+
+/** Everything TomTom knows about a place; looks it up by name and spot when it has no id yet. */
+suspend fun tomtomPlaceInfo(place: Place): PlaceInfo? {
+  if (!hasTraffic) return null
+  val result =
+    if (place.id.isNotBlank()) {
+      tomtom("https://api.tomtom.com/search/2/place.json?key=$key&entityId=${enc(place.id)}&openingHours=nextSevenDays&language=en-US")
+        .optJSONArray("results")?.optJSONObject(0)
+    } else {
+      tomtom(
+        "https://api.tomtom.com/search/2/poiSearch/${enc(place.name)}.json?key=$key&lat=${place.lat}&lon=${place.lon}" +
+          "&radius=250&limit=1&openingHours=nextSevenDays&language=en-US"
+      ).optJSONArray("results")?.optJSONObject(0)
+    } ?: return null
+  val poi = result.optJSONObject("poi") ?: return null
+  val categories = poi.optJSONArray("categories")?.let { list -> (0 until list.length()).map { list.optString(it) } }.orEmpty()
+  val (hours, open) = openingHours(poi.optJSONObject("openingHours"))
+  var rating: Double? = null
+  var ratings = 0
+  var price = ""
+  var about = ""
+  val photos = mutableListOf<String>()
+  // the extras (rating, price, photos) live behind a second id, and not every place has them
+  val detailsId = result.optJSONObject("dataSources")?.optJSONObject("poiDetails")?.optString("id")
+    ?: result.optJSONObject("dataSources")?.optJSONArray("poiDetails")?.optJSONObject(0)?.optString("id")
+  if (!detailsId.isNullOrBlank()) {
+    runCatching {
+      val details = tomtom("https://api.tomtom.com/search/2/poiDetails.json?key=$key&id=${enc(detailsId)}&language=en-US").optJSONObject("result")
+      if (details != null) {
+        details.optJSONObject("rating")?.let {
+          rating = it.optDouble("value").takeIf { v -> !v.isNaN() }
+          ratings = it.optInt("totalRatings")
+        }
+        price = details.optJSONObject("priceRange")?.optString("label").orEmpty()
+        about = details.optString("description")
+        val list = details.optJSONArray("photos") ?: JSONArray()
+        for (i in 0 until minOf(list.length(), 6)) {
+          val id = list.optJSONObject(i)?.optString("id").orEmpty()
+          if (id.isNotBlank()) photos += "https://api.tomtom.com/search/2/poiPhoto?key=$key&id=${enc(id)}&height=240&width=320"
+        }
+      }
+    }
+  }
+  val website = poi.optString("url").let { if (it.isNotBlank() && !it.startsWith("http")) "https://$it" else it }
+  return PlaceInfo(
+    category = categories.firstOrNull()?.replaceFirstChar { it.uppercase() }.orEmpty(),
+    hours = hours,
+    openNow = open,
+    phone = poi.optString("phone"),
+    website = website,
+    rating = rating,
+    ratings = ratings,
+    price = price,
+    photos = photos,
+    about = about,
+  )
+}
+
+/** "Open · closes 9 PM" or "Closed · opens Tue 7 AM", from TomTom's week of opening times. */
+private fun openingHours(json: JSONObject?): Pair<String?, Boolean?> {
+  val ranges = json?.optJSONArray("timeRanges") ?: return null to null
+  fun at(o: JSONObject?): java.time.LocalDateTime? {
+    o ?: return null
+    val date = runCatching { java.time.LocalDate.parse(o.optString("date")) }.getOrNull() ?: return null
+    return date.atTime(o.optInt("hour"), o.optInt("minute"))
+  }
+  val spans = (0 until ranges.length()).mapNotNull { i ->
+    val r = ranges.optJSONObject(i) ?: return@mapNotNull null
+    val start = at(r.optJSONObject("startTime")) ?: return@mapNotNull null
+    val end = at(r.optJSONObject("endTime")) ?: return@mapNotNull null
+    start to end
+  }.sortedBy { it.first }
+  if (spans.isEmpty()) return null to null
+  val now = java.time.LocalDateTime.now()
+  val clock = java.time.format.DateTimeFormatter.ofPattern("h:mm a")
+  fun say(t: java.time.LocalDateTime) = t.format(clock).replace(":00", "")
+  // open around the clock
+  if (spans.any { java.time.Duration.between(it.first, it.second).toHours() >= 23 && !now.isBefore(it.first) && now.isBefore(it.second) })
+    return "Open 24 hours" to true
+  spans.firstOrNull { !now.isBefore(it.first) && now.isBefore(it.second) }?.let { return "Open · closes ${say(it.second)}" to true }
+  val next = spans.firstOrNull { it.first.isAfter(now) } ?: return "Closed" to false
+  val day = if (next.first.toLocalDate() == now.toLocalDate()) "" else next.first.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.US) + " "
+  return "Closed · opens $day${say(next.first)}" to false
+}
+
+/** A photo from TomTom, as an image the app can draw. */
+suspend fun loadPhoto(url: String): android.graphics.Bitmap? =
+  withContext(Dispatchers.IO) {
+    runCatching {
+      val connection = URL(url).openConnection() as HttpURLConnection
+      connection.connectTimeout = 15_000
+      connection.readTimeout = 20_000
+      try {
+        if (connection.responseCode !in 200..299) null
+        else connection.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+      } finally {
+        connection.disconnect()
+      }
+    }.getOrNull()
+  }

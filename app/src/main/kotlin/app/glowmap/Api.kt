@@ -17,6 +17,8 @@ data class Place(
   val lon: Double,
   /** What sort of place: a [Category] name, or an OpenStreetMap class like "fuel". */
   val kind: String = "",
+  /** TomTom's id for a business, when it came from TomTom: the key to its hours, photos and so on. */
+  val id: String = "",
 )
 
 /** One lane at a turn: the ways it goes, and whether it leads along the route. */

@@ -89,6 +89,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -624,6 +628,12 @@ private fun PreviewCard(state: AppState, slot: PreviewSlot, onStart: () -> Unit,
       }
     Text(trip.uppercase(), color = Mute, fontFamily = Bebas, fontSize = 19.sp, modifier = Modifier.padding(horizontal = 14.dp))
     route?.let { TrafficNote(it, state.trafficError, Modifier.padding(horizontal = 14.dp)) }
+    // what the place is, only when asked: hours, rating, photos, menu
+    val business = place.kind != "address" && place.name != "Dropped pin"
+    var details by remember(place) { mutableStateOf(false) }
+    AnimatedVisibility(details && business, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+      PlaceDetails(place)
+    }
     // share on the left, the two choices on the right, all on one line
     Row(
       Modifier.fillMaxWidth().padding(start = 6.dp, end = 8.dp, bottom = 6.dp),
@@ -647,6 +657,15 @@ private fun PreviewCard(state: AppState, slot: PreviewSlot, onStart: () -> Unit,
                 context.startActivity(android.content.Intent.createChooser(send, "Share ETA"))
               }
               .padding(horizontal = 8.dp, vertical = 10.dp),
+        )
+      }
+      if (business) {
+        Text(
+          if (details) "Hide info" else "ⓘ Info",
+          color = if (details) Pink else Mute,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { details = !details }.padding(horizontal = 8.dp, vertical = 10.dp),
         )
       }
       Spacer(Modifier.weight(1F))
@@ -927,6 +946,76 @@ private fun MissionCard(m: SideMission, index: Int, onGo: () -> Unit, onDone: ()
         Text("DONE", color = Color.White, fontFamily = Bebas, fontSize = 20.sp)
       }
     }
+  }
+}
+
+/** Hours, rating, photos and links for a business, looked up when the card's Info is tapped. */
+@Composable
+private fun PlaceDetails(place: Place) {
+  val context = LocalContext.current
+  val info by produceState<Result<PlaceInfo?>?>(null, place) { value = runCatching { tomtomPlaceInfo(place) } }
+  fun open(uri: String) {
+    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))) }
+  }
+  fun search(words: String) = open("https://www.google.com/search?q=" + java.net.URLEncoder.encode(words, "UTF-8"))
+  val town = place.detail.substringAfterLast(", ", place.detail)
+  Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val got = info
+    if (got == null) {
+      Text("Looking it up…", color = Mute, fontSize = 13.sp)
+    } else {
+      val i = got.getOrNull()
+      if (i == null) Text("No extra details for this one.", color = Mute, fontSize = 13.sp)
+      i?.let {
+        val facts =
+          listOfNotNull(
+            it.category.ifBlank { null },
+            it.rating?.let { r -> "★ " + String.format(java.util.Locale.US, "%.1f", r) + if (it.ratings > 0) " (${it.ratings})" else "" },
+            it.price.ifBlank { null },
+          )
+        if (facts.isNotEmpty()) Text(facts.joinToString(" · "), color = Color.White, fontSize = 14.sp)
+        it.hours?.let { h ->
+          Text(h, color = if (it.openNow == true) Color(0xFF5CFFB0) else Color(0xFFFF7A8A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (it.about.isNotBlank()) Text(it.about, color = Mute, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (it.photos.isNotEmpty()) {
+          Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            it.photos.forEach { url -> PlacePhoto(url) }
+          }
+        }
+      }
+      // the links: whatever's known, plus a menu or a web search
+      Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val food = place.category() == Category.Food || place.category() == Category.Coffee
+        if (food) InfoLink("Menu") { search("${place.name} $town menu") }
+        i?.phone?.takeIf { it.isNotBlank() }?.let { phone -> InfoLink("Call") { open("tel:" + phone.filter { c -> c.isDigit() || c == '+' }) } }
+        i?.website?.takeIf { it.isNotBlank() }?.let { site -> InfoLink("Website") { open(site) } }
+        InfoLink("Photos & reviews") { search("${place.name} $town") }
+      }
+    }
+  }
+}
+
+@Composable
+private fun InfoLink(label: String, onClick: () -> Unit) {
+  Text(
+    label,
+    color = Color.White,
+    fontSize = 14.sp,
+    fontWeight = FontWeight.Medium,
+    modifier =
+      Modifier.clip(RoundedCornerShape(16.dp))
+        .border(1.dp, Color.White.copy(alpha = 0.35F), RoundedCornerShape(16.dp))
+        .clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 7.dp),
+  )
+}
+
+@Composable
+private fun PlacePhoto(url: String) {
+  val photo by produceState<android.graphics.Bitmap?>(null, url) { value = loadPhoto(url) }
+  Box(Modifier.width(132.dp).height(92.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.08F))) {
+    photo?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
   }
 }
 

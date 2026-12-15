@@ -858,6 +858,74 @@ private fun MenuButton(alert: Boolean = false, onClick: () -> Unit) {
   }
 }
 
+/**
+ * A specific place named in a mission, like "Whataburger" in "Dinner: Whataburger": what's left once
+ * the quick-button words are taken out. Null when it's only general words.
+ */
+private fun missionPlaceName(text: String): String? {
+  val general = setOf("milk", "groceries", "grocery", "pharmacy", "coffee", "gas", "dinner", "lunch", "food", "and", "maybe", "some", "get", "pick up", "please")
+  val parts =
+    text.split(',', ':', '+', '&', '\n').map { it.trim() }
+      .filter { it.isNotEmpty() && it.lowercase() !in general }
+  // a short leftover reads like a place's name; a long one is a list of things to buy
+  return parts.singleOrNull()?.takeIf { it.split(' ').size <= 4 && missionKind(null, it) == null }
+}
+
+/** One open side mission, written out in full so nothing is cut off. */
+@Composable
+private fun MissionCard(m: SideMission, index: Int, onGo: () -> Unit, onDone: () -> Unit) {
+  val color = m.kind?.let { Color(it.color) } ?: Color(0xFFFFC21A)
+  val ago = ((System.currentTimeMillis() - m.at) / 60_000).let { if (it < 1) "just now" else if (it < 60) "$it min ago" else "${it / 60} h ago" }
+  Column(
+    Modifier.staggerIn(index).padding(vertical = 5.dp).fillMaxWidth()
+      .clip(RoundedCornerShape(4.dp))
+      .background(Color.White.copy(alpha = 0.07F))
+      .drawBehind { drawRect(color, size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx())) }
+      .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+  ) {
+    Text(
+      (if (m.status == SideStatus.On) "ON IT · " else "SIDE MISSION · ") + "FROM ${m.from.ifBlank { "HOME BASE" }.uppercase()}",
+      color = if (m.status == SideStatus.On) Color(0xFFFFC21A) else Mute,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.SemiBold,
+      letterSpacing = 0.6.sp,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+      Box(
+        Modifier.size(28.dp).clip(CircleShape).background(color).border(1.5.dp, Ink, CircleShape),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(painterResource(m.kind?.icon() ?: R.drawable.ic_flag), null, tint = Ink, modifier = Modifier.size(16.dp))
+      }
+      Spacer(Modifier.width(10.dp))
+      Text(m.text, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, modifier = Modifier.weight(1F))
+    }
+    Text(
+      listOfNotNull(m.due.ifBlank { null }, ago).joinToString(" · "),
+      color = Mute,
+      fontSize = 13.sp,
+      modifier = Modifier.padding(start = 38.dp, top = 2.dp),
+    )
+    Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Box(
+        Modifier.weight(1F).height(40.dp).pressClick(RoundedCornerShape(4.dp), onClick = onGo).background(Pink),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text("FIND IT", color = Ink, fontFamily = Bebas, fontSize = 20.sp)
+      }
+      Box(
+        Modifier.weight(1F).height(40.dp).pressClick(RoundedCornerShape(4.dp), onClick = onDone)
+          .border(1.5.dp, Color.White.copy(alpha = 0.5F), RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text("DONE", color = Color.White, fontFamily = Bebas, fontSize = 20.sp)
+      }
+    }
+  }
+}
+
 /** A small pink dot in the corner: something new is waiting. */
 private fun Modifier.alertDot(show: Boolean): Modifier =
   if (!show) this
@@ -885,31 +953,22 @@ private fun MissionsList(state: AppState, onClose: () -> Unit, onTab: (MenuTab) 
     MenuNote("No missions right now. New ones buzz your phone.")
   }
   open.forEachIndexed { i, m ->
-    val ago = ((System.currentTimeMillis() - m.at) / 60_000).let { if (it < 1) "just now" else if (it < 60) "$it min ago" else "${it / 60} h ago" }
-    MenuRow(
-      icon = m.kind?.icon() ?: R.drawable.ic_flag,
-      color = m.kind?.let { Color(it.color) } ?: Color(0xFFFFC21A),
-      label = m.text,
-      detail = listOfNotNull(
-          if (m.status == SideStatus.On) "On it" else null,
-          m.due.ifBlank { null },
-          "from ${m.from.ifBlank { "home base" }}",
-          ago,
-        ).joinToString(" · "),
-      selected = i == 0,
-      action = "Done",
-      onAction = { state.setSideStatus(m.id, SideStatus.Done) },
+    MissionCard(
+      m,
       index = i,
-    ) {
-      state.setSideStatus(m.id, SideStatus.On)
-      val kind = m.kind
-      if (kind != null) {
-        onTab(MenuTab.Nearby(kind))
-      } else {
-        onClose()
-        state.onQueryChange(m.text)
-      }
-    }
+      onGo = {
+        state.setSideStatus(m.id, SideStatus.On)
+        val name = missionPlaceName(m.text)
+        val kind = m.kind
+        if (name == null && kind != null) {
+          onTab(MenuTab.Nearby(kind))
+        } else {
+          onClose()
+          state.onQueryChange(name ?: m.text)
+        }
+      },
+      onDone = { state.setSideStatus(m.id, SideStatus.Done) },
+    )
   }
   if (done.isNotEmpty()) {
     MenuHeader("Completed")

@@ -1015,7 +1015,14 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
             val selected = item == tab
             val bar by animateDpAsState(if (selected) 32.dp else 0.dp, spring(dampingRatio = 0.6F, stiffness = Spring.StiffnessMedium), label = "bar")
             val tile by animateColorAsState(if (selected) Color.White.copy(alpha = 0.16F) else Color.Transparent, label = "tile")
-            val tint by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.78F), label = "tint")
+            val tint by animateColorAsState(
+              when {
+                selected -> Color.White
+                item == MenuTab.Missions -> item.color
+                else -> Color.White.copy(alpha = 0.78F)
+              },
+              label = "tint",
+            )
             val pop by animateFloatAsState(if (selected) 1.12F else 1F, spring(dampingRatio = 0.45F, stiffness = Spring.StiffnessMedium), label = "pop")
             Row(Modifier.height(44.dp), verticalAlignment = Alignment.CenterVertically) {
               Box(Modifier.padding(start = 8.dp).width(4.dp).height(32.dp), contentAlignment = Alignment.Center) {
@@ -1032,9 +1039,20 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
                   contentDescription = item.title,
                   tint = tint,
                   modifier =
-                    Modifier.size(23.dp).graphicsLayer { scaleX = pop; scaleY = pop }
+                    (if (item == MenuTab.Missions) Modifier.align(Alignment.TopCenter).padding(top = 3.dp).size(21.dp) else Modifier.size(23.dp))
+                      .graphicsLayer { scaleX = pop; scaleY = pop }
                       .alertDot(item == MenuTab.Missions && state.sideMissions.any { it.status == SideStatus.New }),
                 )
+                if (item == MenuTab.Missions) {
+                  Text(
+                    "MISSIONS",
+                    color = tint,
+                    fontFamily = Bebas,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp),
+                  )
+                }
               }
             }
           }

@@ -90,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.produceState
@@ -958,6 +959,13 @@ private fun PlaceDetails(place: Place) {
   val context = LocalContext.current
   val tom by produceState<Result<PlaceInfo?>?>(null, place) { value = runCatching { cachedPlaceInfo(place) } }
   val free by produceState<Result<OpenFacts?>?>(null, place) { value = runCatching { cachedOpenFacts(place) } }
+  val street by produceState(emptyList<String>(), place) { value = runCatching { streetPhotos(place) }.getOrDefault(emptyList()) }
+  var big by remember(place) { mutableStateOf<String?>(null) }
+  big?.let { url ->
+    androidx.compose.ui.window.Dialog(onDismissRequest = { big = null }) {
+      PlaceImage(url, Modifier.fillMaxWidth().aspectRatio(4F / 3F).clip(RoundedCornerShape(6.dp)).background(Color.Black).clickable { big = null }, ContentScale.Fit)
+    }
+  }
   fun open(uri: String) {
     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))) }
   }
@@ -1008,11 +1016,16 @@ private fun PlaceDetails(place: Place) {
         }
       }
     }
-    val photos = listOfNotNull(o?.photo) + t?.photos.orEmpty()
+    // street photos first: they show what it looks like when you pull up
+    val photos = street + listOfNotNull(o?.photo) + t?.photos.orEmpty()
     if (photos.isNotEmpty()) {
       Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         photos.forEach { url ->
-          PlaceImage(url, Modifier.width(132.dp).height(92.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.08F)), ContentScale.Crop)
+          PlaceImage(
+            url,
+            Modifier.width(132.dp).height(92.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.08F)).clickable { big = url },
+            ContentScale.Crop,
+          )
         }
       }
     }
@@ -1046,7 +1059,13 @@ private fun PlaceDetails(place: Place) {
       }
     }
     // the open sources ask for credit
-    val credit = listOfNotNull(if (o != null) "OpenStreetMap" else null, o?.aboutSource?.ifBlank { null }, if (t != null) "TomTom" else null)
+    val credit =
+      listOfNotNull(
+        if (o != null) "OpenStreetMap" else null,
+        o?.aboutSource?.ifBlank { null },
+        if (street.isNotEmpty()) "Mapillary" else null,
+        if (t != null) "TomTom" else null,
+      )
     if (credit.isNotEmpty()) Text("Info from " + credit.joinToString(", "), color = Mute.copy(alpha = 0.7F), fontSize = 11.sp)
   }
 }

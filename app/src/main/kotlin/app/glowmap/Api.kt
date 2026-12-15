@@ -491,6 +491,7 @@ private fun Place.cacheKey() = "$name@${(lat * 10_000).roundToInt()},${(lon * 10
 
 /** Starts the free lookups as soon as a place's card shows, so Info is ready when tapped. */
 fun prefetchOpenFacts(place: Place) {
+  prefetchStreetPhotos(place)
   openFactsCache.computeIfAbsent(place.cacheKey()) { detailScope.async { runCatching { openPlaceFacts(place) }.getOrNull() } }
 }
 
@@ -514,4 +515,53 @@ private fun prettyHours(raw: String): String {
     h12.toString() + (if (min == "00") "" else ":$min") + if (h < 12) " am" else " pm"
   }
   return text.replace(";", " ·").replace(",", ", ").replace("off", "closed").replace(Regex("\\s+"), " ").trim()
+}
+
+// ---- street photos from Mapillary: pictures people took from the road, facing the place ----
+
+private val streetCache = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<String>>>()
+
+/** Up to four recent street-level photos taken near a place and looking toward it. */
+suspend fun streetPhotos(place: Place): List<String> {
+  val token = BuildConfig.MAPILLARY_TOKEN
+  if (token.isBlank()) return emptyList()
+  return streetCache.computeIfAbsent(place.cacheKey()) {
+    detailScope.async {
+      runCatching {
+        // a box about 140 m across around the place
+        val dLat = 0.00065
+        val dLon = dLat / kotlin.math.cos(Math.toRadians(place.lat))
+        val bbox = "${place.lon - dLon},${place.lat - dLat},${place.lon + dLon},${place.lat + dLat}"
+        val json =
+          getJson(
+            "https://graph.mapillary.com/images?access_token=" + URLEncoder.encode(token, "UTF-8") +
+              "&fields=thumb_1024_url,captured_at,compass_angle,computed_compass_angle,computed_geometry,geometry,is_pano&bbox=$bbox&limit=80",
+            10_000,
+          )
+        val list = json.optJSONArray("data") ?: return@runCatching emptyList<String>()
+        val target = doubleArrayOf(place.lon, place.lat)
+        class Shot(val url: String, val facing: Double, val meters: Double, val at: Long)
+        val shots = (0 until list.length()).mapNotNull { i ->
+          val o = list.optJSONObject(i) ?: return@mapNotNull null
+          val url = o.optString("thumb_1024_url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val c = (o.optJSONObject("computed_geometry") ?: o.optJSONObject("geometry"))?.optJSONArray("coordinates") ?: return@mapNotNull null
+          val from = doubleArrayOf(c.optDouble(0), c.optDouble(1))
+          val meters = distance(from, target)
+          if (meters < 6 || meters > 90) return@mapNotNull null
+          // how far off the camera pointed from the place; a 360° photo sees everything
+          val angle = o.optDouble("computed_compass_angle").takeIf { !it.isNaN() } ?: o.optDouble("compass_angle")
+          val off = if (o.optBoolean("is_pano") || angle.isNaN()) 0.0 else kotlin.math.abs(((bearingBetween(from, target) - angle + 540) % 360) - 180)
+          if (off > 50) return@mapNotNull null
+          Shot(url, off, meters, o.optLong("captured_at"))
+        }
+        // the newest first, among the ones looking most squarely at it
+        shots.sortedWith(compareBy<Shot>({ it.facing > 25 }, { -it.at })).take(4).map { it.url }
+      }.getOrDefault(emptyList())
+    }
+  }.await()
+}
+
+/** Starts the street-photo lookup with the other free ones. */
+fun prefetchStreetPhotos(place: Place) {
+  if (BuildConfig.MAPILLARY_TOKEN.isNotBlank()) detailScope.async { streetPhotos(place) }
 }

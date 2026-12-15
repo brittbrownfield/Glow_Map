@@ -17,6 +17,9 @@ android {
     // the TomTom key for live traffic comes from the build, never from the code
     val tomtomKey = (project.findProperty("glow.tomtomKey") as String?).orEmpty().filter { it.isLetterOrDigit() }
     buildConfigField("String", "TOMTOM_KEY", "\"$tomtomKey\"")
+    // Mapillary's client token, for street photos of a place; also only from the build
+    val mapillaryToken = (project.findProperty("glow.mapillaryToken") as String?).orEmpty().filter { it.isLetterOrDigit() || it == '|' }
+    buildConfigField("String", "MAPILLARY_TOKEN", "\"$mapillaryToken\"")
   }
 
   buildTypes {

@@ -367,7 +367,7 @@ class OpenFacts(
 suspend fun openPlaceFacts(place: Place): OpenFacts? = coroutineScope {
   if (place.name.isBlank()) return@coroutineScope null
   // Wikipedia by name starts right away, alongside the slower map search
-  val byName = async { runCatching { wikipediaBusiness(place.name.trim()) }.getOrNull() }
+  val byName = async { runCatching { wikipediaBusiness(place.name.trim(), place.businessHint()) }.getOrNull() }
   // a forgiving name match: anything unusual (dots, apostrophes, ampersands) matches any letter
   val pattern = place.name.trim().replace(Regex("[^A-Za-z0-9 ]"), ".")
   val around = "around:250,${place.lat},${place.lon}"
@@ -448,7 +448,7 @@ suspend fun openPlaceFacts(place: Place): OpenFacts? = coroutineScope {
 
   // a chain the map didn't tag with its brand: Wikipedia by name, if the page is about a business
   if (about.isBlank()) {
-    val page = if (tag("brand").isNotBlank() && tag("brand") != place.name.trim()) runCatching { wikipediaBusiness(tag("brand")) }.getOrNull() else null
+    val page = if (tag("brand").isNotBlank() && tag("brand") != place.name.trim()) runCatching { wikipediaBusiness(tag("brand"), place.businessHint()) }.getOrNull() else null
     (page ?: byName.await())?.let { (text, image) ->
       about = text
       aboutSource = "Wikipedia"
@@ -473,15 +473,47 @@ suspend fun openPlaceFacts(place: Place): OpenFacts? = coroutineScope {
   if (best == null && about.isBlank()) null else facts
 }
 
-/** A Wikipedia page's first sentences and picture, when the page is about a business. */
-private suspend fun wikipediaBusiness(name: String): Pair<String, String?>? {
-  val page = getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + URLEncoder.encode(name.replace(' ', '_'), "UTF-8"), 8_000)
-  val what = page.optString("description").lowercase()
-  val business = Regex("restaurant|chain|company|retail|store|coffee|supermarket|pharmac|franchise|brand|gas station|bank|bakery|cafe|grocery|fast food|fast-food")
-  if (page.optString("type") != "standard" || !business.containsMatchIn(what)) return null
-  val text = page.optString("extract").split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
-  return text to page.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.isNotBlank() }
+/**
+ * A Wikipedia page's first sentences and picture, when the page is about a business. A name that
+ * means many things ("Sonic") gets a search for it with the kind of place: "Sonic restaurant chain".
+ */
+private suspend fun wikipediaBusiness(name: String, hint: String = "company"): Pair<String, String?>? {
+  val business = Regex("restaurant|chain|company|retail|store|coffee|supermarket|pharmac|franchise|brand|gas station|bank|bakery|cafe|grocery|fast food|fast-food|drive-in")
+  suspend fun summary(title: String): Pair<String, String?>? {
+    val page = getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + URLEncoder.encode(title.replace(' ', '_'), "UTF-8"), 8_000)
+    val what = (page.optString("description") + " " + page.optString("extract").take(200)).lowercase()
+    if (page.optString("type") != "standard" || !business.containsMatchIn(what)) return null
+    val text = page.optString("extract").split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+    return text to page.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.isNotBlank() }
+  }
+  runCatching { summary(name) }.getOrNull()?.let { return it }
+  val search =
+    getJson(
+      "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch=" +
+        URLEncoder.encode("$name $hint", "UTF-8"),
+      8_000,
+    ).optJSONObject("query")?.optJSONArray("search") ?: return null
+  // only a page whose title starts with the name: "Sonic Drive-In" for Sonic, not some other chain
+  val first = name.lowercase().substringBefore(' ')
+  for (i in 0 until search.length()) {
+    val title = search.optJSONObject(i)?.optString("title").orEmpty()
+    if (!title.lowercase().startsWith(first)) continue
+    runCatching { summary(title) }.getOrNull()?.let { return it }
+  }
+  return null
 }
+
+/** The word that tells Wikipedia's search what sort of business to look for. */
+private fun Place.businessHint() =
+  when (category()) {
+    Category.Food -> "restaurant chain"
+    Category.Coffee -> "coffee chain"
+    Category.Grocery -> "supermarket chain"
+    Category.Gas -> "gas station chain"
+    Category.Pharmacy -> "pharmacy chain"
+    Category.Atm -> "bank"
+    else -> "company"
+  }
 
 // looked-up details, kept for the session: reopening a card is instant, and nothing is asked twice
 private val detailScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)

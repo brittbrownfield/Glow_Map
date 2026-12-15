@@ -70,14 +70,23 @@ fun missionKind(kind: String?, text: String): Category? {
   }
   val t = " ${text.lowercase()} "
   fun has(vararg words: String) = words.any { Regex("\\b$it").containsMatchIn(t) }
+  val groceryItems =
+    has(
+      "milk", "eggs", "bread", "banana", "butter", "cheese", "diaper", "paper towel", "toilet paper", "snack", "fruit",
+      "cereal", "creamer", "sugar", "suger", "flour", "yogurt", "juice", "chicken", "meat", "veggie", "vegetable", "chips",
+      "bars", "rice", "pasta", "coffee beans", "ground coffee", "k-cup", "detergent", "soap",
+    )
+  val items = text.split(',', '\n').count { it.isNotBlank() }
   return when {
+    has("grocer", "supermarket") -> Category.Grocery
     has("prescription", "medicine", "pharmacy", "tylenol", "advil", "cvs", "walgreens") -> Category.Pharmacy
-    has("coffee", "latte", "starbucks") -> Category.Coffee
+    groceryItems -> Category.Grocery
     has("gas", "fuel", "fill up") -> Category.Gas
     has("dinner", "lunch", "pizza", "takeout", "take out", "burger", "tacos") -> Category.Food
+    has("coffee", "latte", "starbucks") -> Category.Coffee
     has("cash", "atm") -> Category.Atm
-    has("milk", "eggs", "bread", "grocer", "banana", "butter", "cheese", "diaper", "paper towel", "toilet paper", "snack", "fruit", "cereal") ->
-      Category.Grocery
+    // a list of several things is a shopping list
+    items >= 3 -> Category.Grocery
     else -> null
   }
 }

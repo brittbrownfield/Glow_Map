@@ -127,15 +127,18 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   $("name").addEventListener("input", () => store.set("name", $("name").value.trim()));
 
   function chips() {
-    const now = parts();
-    $("quick").innerHTML = quick.map(([i, t], n) => `<button class="chip" data-q="${n}" aria-pressed="${now.includes(t.toLowerCase())}">${i} ${t}</button>`).join("");
+    $("quick").innerHTML = quick.map(([i, t], n) => `<button class="chip" data-q="${n}" aria-pressed="${said(t)}">${i} ${t}</button>`).join("");
     $("when").innerHTML = whens.map(w => `<button class="chip" data-w="${w}" aria-pressed="${w === when}">${w}</button>`).join("");
   }
   // the box as a list of things, so a quick button can add itself or take itself back out
+  const word = t => new RegExp("\\b" + t.toLowerCase() + "\\b", "i");
+  // only buttons actually tapped count, so typing "coffee creamer" doesn't turn into a coffee run
+  const tapped = new Set();
+  const said = t => tapped.has(t) && word(t).test($("need").value);
   const parts = () => $("need").value.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
   function pickKind() {
-    const now = parts();
-    const hit = [...quick].reverse().find(([, t]) => now.includes(t.toLowerCase()));
+    // a quick word anywhere in the box counts, even with more typed after it ("Groceries: bars, sugar")
+    const hit = quick.find(([, t]) => said(t));
     kind = hit ? hit[2] : "";
   }
   function render() {
@@ -162,9 +165,13 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
     const t = quick[b.dataset.q][1], box = $("need");
     const items = box.value.split(",").map(x => x.trim()).filter(Boolean);
     const at = items.findIndex(x => x.toLowerCase() === t.toLowerCase());
-    if (at >= 0) items.splice(at, 1); else items.push(items.length ? t.toLowerCase() : t);
-    box.value = items.join(", ");
-    if (items.length) items[0] = items[0][0].toUpperCase() + items[0].slice(1), box.value = items.join(", ");
+    if (said(t)) tapped.delete(t); else tapped.add(t);
+    if (at >= 0 && !tapped.has(t)) { items.splice(at, 1); box.value = items.join(", "); }
+    else if (!tapped.has(t) && word(t).test(box.value)) box.value = box.value.replace(word(t), "").replace(/^[\s,:]+|[\s,]+$/g, "").replace(/,\s*,/g, ",");
+    else if (!word(t).test(box.value)) { items.push(items.length ? t.toLowerCase() : t); box.value = items.join(", "); }
+    const items2 = box.value.split(",").map(x => x.trim()).filter(Boolean);
+    box.value = items2.join(", ");
+    if (items2.length) items2[0] = items2[0][0].toUpperCase() + items2[0].slice(1), box.value = items2.join(", ");
     pickKind(); chips();
   });
   $("need").addEventListener("input", () => { pickKind(); chips(); });
@@ -179,7 +186,7 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
     try {
       await post(m);
       missions.unshift({ id: m.id, text, when, kind, from: m.from, at: m.at, st: "sent" }); save(); render();
-      $("need").value = ""; kind = ""; chips();
+      $("need").value = ""; kind = ""; tapped.clear(); chips();
       toast("Sent! It'll pop up on their phone.");
     } catch {
       toast("Couldn't send. Check your internet and try again.", true);

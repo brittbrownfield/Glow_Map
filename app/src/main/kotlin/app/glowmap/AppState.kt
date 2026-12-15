@@ -202,7 +202,6 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     private set
   var sideMissions by mutableStateOf(sideMissionsFromJsonText(prefs.getString("side_missions", null)))
     private set
-  private val knownMissionIds = prefs.getStringSet("side_known", emptySet()).orEmpty().toMutableSet()
   /** The mission being run right now, ticked off on arrival. */
   private var activeSideId: String? = null
 
@@ -211,14 +210,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     get() {
       val key = dispatchKey ?: newDispatchKey().also {
         dispatchKey = it
-        prefs.edit().putString("dispatch_key", it).apply()
+        prefs.edit().putString("dispatch_key", it).commit()
+        scheduleDispatchChecks(context)
       }
       return "$DISPATCH_PAGE#k=$key"
     }
 
-  private fun saveSideMissions(list: List<SideMission>) {
-    sideMissions = list.take(40)
-    prefs.edit().putString("side_missions", sideMissions.toJsonText()).putStringSet("side_known", knownMissionIds.toSet()).apply()
+  private fun storedSideMissions() = sideMissionsFromJsonText(prefs.getString("side_missions", null))
+
+  /** Changes the stored list; read fresh each time, since the background check may have added to it. */
+  private fun editSideMissions(change: (List<SideMission>) -> List<SideMission>) {
+    sideMissions = change(storedSideMissions()).take(40)
+    prefs.edit().putString("side_missions", sideMissions.toJsonText()).apply()
   }
 
   /** Looks for new missions now, instead of waiting for the next check. */
@@ -227,32 +230,9 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   private suspend fun pullDispatch() {
-    val key = dispatchKey ?: return
-    val messages = runCatching { fetchDispatch(key) }.getOrNull() ?: return
-    var list = sideMissions
-    val fresh = mutableListOf<SideMission>()
-    for (m in messages) {
-      val id = m.optString("id")
-      if (id.isBlank()) continue
-      when (m.optString("t")) {
-        "mission" -> {
-          if (id in knownMissionIds) continue
-          val text = m.optString("text").trim().take(140)
-          if (text.isBlank()) continue
-          val mission =
-            SideMission(
-              id, text, m.optString("when").take(40), missionKind(m.optString("kind"), text),
-              m.optString("from").trim().take(40), m.optLong("at", System.currentTimeMillis()), SideStatus.New,
-            )
-          knownMissionIds += id
-          list = listOf(mission) + list
-          fresh += mission
-        }
-        "cancel" -> list = list.filterNot { it.id == id }
-      }
-    }
-    if (list != sideMissions) saveSideMissions(list)
-    fresh.forEach { notifyMission(context, it) }
+    if (dispatchKey == null) return
+    val fresh = syncDispatch(context)
+    sideMissions = storedSideMissions()
     fresh.firstOrNull()?.let {
       message = "New side mission: ${it.text}"
       if (navigating) speak("New side mission. ${it.text}")
@@ -260,14 +240,14 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   fun setSideStatus(id: String, status: SideStatus) {
-    saveSideMissions(sideMissions.map { if (it.id == id) it.copy(status = status) else it })
+    editSideMissions { list -> list.map { if (it.id == id) it.copy(status = status) else it } }
     if (status == SideStatus.On) activeSideId = id
     val key = dispatchKey ?: return
     scope.launch { runCatching { postDispatchStatus(key, id, status) } }
   }
 
   fun clearSideMission(id: String) {
-    saveSideMissions(sideMissions.filterNot { it.id == id })
+    editSideMissions { list -> list.filterNot { it.id == id } }
   }
 
   /** Arriving at the right kind of store ticks off the missions it was for. */
@@ -283,7 +263,9 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   init {
-    // new missions are looked for every 20 seconds while the app is running
+    // new missions are looked for every 20 seconds while the app is running, and about every
+    // 15 minutes in the background
+    if (dispatchKey != null) scheduleDispatchChecks(context)
     scope.launch {
       while (isActive) {
         pullDispatch()

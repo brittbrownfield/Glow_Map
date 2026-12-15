@@ -11,7 +11,17 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.net.HttpURLConnection
 import java.net.URL
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -157,4 +167,62 @@ fun notifyMission(context: Context, mission: SideMission) {
       .setContentIntent(open)
       .build()
   manager.notify(mission.id.hashCode(), note)
+}
+
+private val syncLock = Mutex()
+
+/**
+ * Reads the channel, stores any new missions and buzzes for them; returns the new ones. Shared by
+ * the open app and the background check, so a mission only ever buzzes once.
+ */
+suspend fun syncDispatch(context: Context): List<SideMission> =
+  syncLock.withLock {
+    val prefs = context.getSharedPreferences("glow", Context.MODE_PRIVATE)
+    val key = prefs.getString("dispatch_key", null) ?: return@withLock emptyList()
+    val messages = runCatching { fetchDispatch(key) }.getOrNull() ?: return@withLock emptyList()
+    val known = prefs.getStringSet("side_known", emptySet()).orEmpty().toMutableSet()
+    val before = sideMissionsFromJsonText(prefs.getString("side_missions", null))
+    var list = before
+    val fresh = mutableListOf<SideMission>()
+    for (m in messages) {
+      val id = m.optString("id")
+      if (id.isBlank()) continue
+      when (m.optString("t")) {
+        "mission" -> {
+          if (id in known) continue
+          val text = m.optString("text").trim().take(140)
+          if (text.isBlank()) continue
+          val mission =
+            SideMission(
+              id, text, m.optString("when").take(40), missionKind(m.optString("kind"), text),
+              m.optString("from").trim().take(40), m.optLong("at", System.currentTimeMillis()), SideStatus.New,
+            )
+          known += id
+          list = listOf(mission) + list
+          fresh += mission
+        }
+        "cancel" -> list = list.filterNot { it.id == id }
+      }
+    }
+    if (list != before) {
+      prefs.edit().putString("side_missions", list.take(40).toJsonText()).putStringSet("side_known", known.toSet()).commit()
+    }
+    fresh.forEach { notifyMission(context, it) }
+    fresh
+  }
+
+/** The background check: Android runs it about every 15 minutes while the phone has internet. */
+class DispatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+  override suspend fun doWork(): Result {
+    syncDispatch(applicationContext)
+    return Result.success()
+  }
+}
+
+fun scheduleDispatchChecks(context: Context) {
+  val request =
+    PeriodicWorkRequestBuilder<DispatchWorker>(15, TimeUnit.MINUTES)
+      .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+      .build()
+  WorkManager.getInstance(context).enqueueUniquePeriodicWork("dispatch", ExistingPeriodicWorkPolicy.KEEP, request)
 }

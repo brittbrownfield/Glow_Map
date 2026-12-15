@@ -57,7 +57,7 @@ jobs:
           if [ -z "$TOMTOM_API_KEY" ]; then
             echo "::warning::No TOMTOM_API_KEY secret, so this build has no live traffic."
           fi
-          gradle :app:assembleRelease \
+          gradle :app:assembleRelease :app:bundleRelease \
             -Pglow.versionCode=$GITHUB_RUN_NUMBER \
             -Pglow.versionName="glow-${GITHUB_RUN_NUMBER}" \
             -Pglow.tomtomKey="$TOMTOM_API_KEY" \
@@ -74,8 +74,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp "$(ls app/build/outputs/apk/release/*.apk | head -n 1)" glow-map.apk
+          cp "$(ls app/build/outputs/bundle/release/*.aab | head -n 1)" glow-map.aab
           gh release delete glow-map-latest --yes --cleanup-tag || true
-          gh release create glow-map-latest glow-map.apk \
+          gh release create glow-map-latest glow-map.apk glow-map.aab \
             --title "Glow Map build ${GITHUB_RUN_NUMBER}" \
             --notes "Built from commit ${GITHUB_SHA::7}." \
             --latest

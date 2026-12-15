@@ -329,7 +329,11 @@ suspend fun tomtomCategory(category: Category, lat: Double, lon: Double): List<P
       "https://api.tomtom.com/search/2/categorySearch/${enc(categoryWords(category))}.json" +
         "?key=$key&lat=$lat&lon=$lon&radius=15000&limit=20&language=en-US"
     )
-  ).map { if (it.category() == null) it.copy(kind = category.name) else it }
+  )
+    // the search is fuzzy: "supermarket" also brings back Macy's. Keep what TomTom files under this
+    // kind, plus anything it didn't file at all
+    .filter { it.category() == category || it.kind.isBlank() }
+    .map { if (it.category() == null) it.copy(kind = category.name) else it }
 
 /** Every business around a spot, for the pins on the map. */
 suspend fun tomtomNearby(lat: Double, lon: Double, radius: Int): List<Place> =

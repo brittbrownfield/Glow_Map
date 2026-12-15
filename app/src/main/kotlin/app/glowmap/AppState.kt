@@ -195,7 +195,101 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private val locationManager = context.getSystemService(LocationManager::class.java)
   private val listener = LocationListener { onLocation(it) }
 
+  // ---- side missions sent from home, see Dispatch.kt ----
+
+  /** The private key of this phone's dispatch channel; none until the first invite. */
+  var dispatchKey by mutableStateOf(prefs.getString("dispatch_key", null))
+    private set
+  var sideMissions by mutableStateOf(sideMissionsFromJsonText(prefs.getString("side_missions", null)))
+    private set
+  private val knownMissionIds = prefs.getStringSet("side_known", emptySet()).orEmpty().toMutableSet()
+  /** The mission being run right now, ticked off on arrival. */
+  private var activeSideId: String? = null
+
+  /** The link that lets someone send missions to this phone. */
+  val dispatchLink: String
+    get() {
+      val key = dispatchKey ?: newDispatchKey().also {
+        dispatchKey = it
+        prefs.edit().putString("dispatch_key", it).apply()
+      }
+      return "$DISPATCH_PAGE#k=$key"
+    }
+
+  private fun saveSideMissions(list: List<SideMission>) {
+    sideMissions = list.take(40)
+    prefs.edit().putString("side_missions", sideMissions.toJsonText()).putStringSet("side_known", knownMissionIds.toSet()).apply()
+  }
+
+  /** Looks for new missions now, instead of waiting for the next check. */
+  fun checkDispatch() {
+    scope.launch { pullDispatch() }
+  }
+
+  private suspend fun pullDispatch() {
+    val key = dispatchKey ?: return
+    val messages = runCatching { fetchDispatch(key) }.getOrNull() ?: return
+    var list = sideMissions
+    val fresh = mutableListOf<SideMission>()
+    for (m in messages) {
+      val id = m.optString("id")
+      if (id.isBlank()) continue
+      when (m.optString("t")) {
+        "mission" -> {
+          if (id in knownMissionIds) continue
+          val text = m.optString("text").trim().take(140)
+          if (text.isBlank()) continue
+          val mission =
+            SideMission(
+              id, text, m.optString("when").take(40), missionKind(m.optString("kind"), text),
+              m.optString("from").trim().take(40), m.optLong("at", System.currentTimeMillis()), SideStatus.New,
+            )
+          knownMissionIds += id
+          list = listOf(mission) + list
+          fresh += mission
+        }
+        "cancel" -> list = list.filterNot { it.id == id }
+      }
+    }
+    if (list != sideMissions) saveSideMissions(list)
+    fresh.forEach { notifyMission(context, it) }
+    fresh.firstOrNull()?.let {
+      message = "New side mission: ${it.text}"
+      if (navigating) speak("New side mission. ${it.text}")
+    }
+  }
+
+  fun setSideStatus(id: String, status: SideStatus) {
+    saveSideMissions(sideMissions.map { if (it.id == id) it.copy(status = status) else it })
+    if (status == SideStatus.On) activeSideId = id
+    val key = dispatchKey ?: return
+    scope.launch { runCatching { postDispatchStatus(key, id, status) } }
+  }
+
+  fun clearSideMission(id: String) {
+    saveSideMissions(sideMissions.filterNot { it.id == id })
+  }
+
+  /** Arriving at the right kind of store ticks off the missions it was for. */
+  private fun completeSideMissionsAt(place: Place) {
+    val kind = place.category()
+    val done =
+      sideMissions.filter {
+        it.status != SideStatus.Done && ((kind != null && it.kind == kind) || (it.kind == null && it.id == activeSideId))
+      }
+    done.forEach { setSideStatus(it.id, SideStatus.Done) }
+    activeSideId = null
+    if (done.isNotEmpty()) message = "Side mission done: ${done.joinToString(", ") { it.text }}"
+  }
+
   init {
+    // new missions are looked for every 20 seconds while the app is running
+    scope.launch {
+      while (isActive) {
+        pullDispatch()
+        delay(20_000)
+      }
+    }
     loadGlowColors()
     tts =
       TextToSpeech(context) { status ->
@@ -946,6 +1040,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         // a trip measured by the car's own fixes, or by the route if the fixes were patchy
         val driven = if (tripMeters > track.length * 0.5) tripMeters else track.length
         arrival = Arrival(missionFor(place, favorites), (now - tripStartedAt) / 1000, driven, now)
+        completeSideMissionsAt(place)
       }
       speak("Mission complete. You have arrived")
       stop()

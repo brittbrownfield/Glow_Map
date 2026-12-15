@@ -88,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -219,7 +220,7 @@ fun GlowApp(state: AppState) {
         when (slot) {
           is Guidance -> TurnCard(slot)
           TopSlot.Search -> SearchPanel(state) { menuOpen = true }
-          else -> MenuButton { menuOpen = true }
+          else -> MenuButton(alert = state.sideMissions.any { it.status == SideStatus.New }) { menuOpen = true }
         }
       }
     }
@@ -424,6 +425,7 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
             }
             .padding(12.dp)
             .size(22.dp)
+            .alertDot(state.sideMissions.any { it.status == SideStatus.New })
         )
       },
       singleLine = true,
@@ -850,9 +852,94 @@ private fun MenuGlyph(modifier: Modifier = Modifier, color: Color = Color.White)
 }
 
 @Composable
-private fun MenuButton(onClick: () -> Unit) {
+private fun MenuButton(alert: Boolean = false, onClick: () -> Unit) {
   Box(Modifier.size(52.dp).pressClick(CircleShape, onClick = onClick).glass(RoundedCornerShape(26.dp)), contentAlignment = Alignment.Center) {
-    MenuGlyph(Modifier.size(22.dp))
+    MenuGlyph(Modifier.size(22.dp).alertDot(alert))
+  }
+}
+
+/** A small pink dot in the corner: something new is waiting. */
+private fun Modifier.alertDot(show: Boolean): Modifier =
+  if (!show) this
+  else
+    drawWithContent {
+      drawContent()
+      drawCircle(Color(0xFF14121F), radius = 6.dp.toPx(), center = Offset(size.width, 0F))
+      drawCircle(Pink, radius = 4.5.dp.toPx(), center = Offset(size.width, 0F))
+    }
+
+/**
+ * Errands sent from home, newest first. Tapping one finds the nearest place for it; arriving there
+ * ticks it off and tells whoever sent it.
+ */
+@Composable
+private fun MissionsList(state: AppState, onClose: () -> Unit, onTab: (MenuTab) -> Unit) {
+  val context = LocalContext.current
+  val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+  LaunchedEffect(Unit) { state.checkDispatch() }
+  val open = state.sideMissions.filter { it.status != SideStatus.Done }
+  val done = state.sideMissions.filter { it.status == SideStatus.Done }.take(6)
+  if (state.dispatchKey == null) {
+    MenuNote("Let someone at home send you errands, like \"need milk\". They get a simple page to type in: no app, no account.")
+  } else if (open.isEmpty()) {
+    MenuNote("No missions right now. New ones buzz your phone.")
+  }
+  open.forEachIndexed { i, m ->
+    val ago = ((System.currentTimeMillis() - m.at) / 60_000).let { if (it < 1) "just now" else if (it < 60) "$it min ago" else "${it / 60} h ago" }
+    MenuRow(
+      icon = m.kind?.icon() ?: R.drawable.ic_flag,
+      color = m.kind?.let { Color(it.color) } ?: Color(0xFFFFC21A),
+      label = m.text,
+      detail = listOfNotNull(
+          if (m.status == SideStatus.On) "On it" else null,
+          m.due.ifBlank { null },
+          "from ${m.from.ifBlank { "home base" }}",
+          ago,
+        ).joinToString(" · "),
+      selected = i == 0,
+      action = "Done",
+      onAction = { state.setSideStatus(m.id, SideStatus.Done) },
+      index = i,
+    ) {
+      state.setSideStatus(m.id, SideStatus.On)
+      val kind = m.kind
+      if (kind != null) {
+        onTab(MenuTab.Nearby(kind))
+      } else {
+        onClose()
+        state.onQueryChange(m.text)
+      }
+    }
+  }
+  if (done.isNotEmpty()) {
+    MenuHeader("Completed")
+    done.forEachIndexed { i, m ->
+      MenuRow(
+        icon = m.kind?.icon() ?: R.drawable.ic_flag,
+        color = Color(0xFF5CFFB0),
+        label = m.text,
+        detail = "Done · from ${m.from.ifBlank { "home base" }}",
+        selected = false,
+        action = "Clear",
+        onAction = { state.clearSideMission(m.id) },
+        index = open.size + i,
+      ) {}
+    }
+  }
+  MenuHeader("Dispatcher")
+  MenuRow(
+    icon = R.drawable.ic_home,
+    color = Color(0xFF4FD1FF),
+    label = if (state.dispatchKey == null) "Invite someone" else "Send the link again",
+    detail = "They tap it, then type what they need",
+    selected = false,
+    chevron = true,
+    index = open.size + done.size + 1,
+  ) {
+    if (android.os.Build.VERSION.SDK_INT >= 33) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val text = "Send me side missions in Glow Map! Tap this link, then type what you need (like milk): ${state.dispatchLink}"
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
+    context.startActivity(android.content.Intent.createChooser(send, "Send the dispatch link"))
   }
 }
 
@@ -860,12 +947,14 @@ private fun MenuButton(onClick: () -> Unit) {
 private sealed class MenuTab(val title: String, @DrawableRes val icon: Int, val color: Color) {
   data object Places : MenuTab("Places", R.drawable.ic_navigation, Pink)
 
+  data object Missions : MenuTab("Missions", R.drawable.ic_flag, Color(0xFFFFC21A))
+
   data class Nearby(val kind: Category) : MenuTab(kind.label, kind.icon(), Color(kind.color))
 
   data object Look : MenuTab("Map look", R.drawable.ic_palette, Color(0xFF9A7CFF))
 }
 
-private val menuTabs: List<MenuTab> = listOf(MenuTab.Places) + Category.entries.map { MenuTab.Nearby(it) } + MenuTab.Look
+private val menuTabs: List<MenuTab> = listOf(MenuTab.Places, MenuTab.Missions) + Category.entries.map { MenuTab.Nearby(it) } + MenuTab.Look
 
 /**
  * The menu that slides in from the left: a title, an icon rail of places to go, and the list for
@@ -942,7 +1031,9 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
                   painterResource(item.icon),
                   contentDescription = item.title,
                   tint = tint,
-                  modifier = Modifier.size(23.dp).graphicsLayer { scaleX = pop; scaleY = pop },
+                  modifier =
+                    Modifier.size(23.dp).graphicsLayer { scaleX = pop; scaleY = pop }
+                      .alertDot(item == MenuTab.Missions && state.sideMissions.any { it.status == SideStatus.New }),
                 )
               }
             }
@@ -957,6 +1048,7 @@ private fun SideMenu(state: AppState, open: Boolean, onClose: () -> Unit) {
           Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 14.dp, bottom = 24.dp)) {
             when (pick) {
               MenuTab.Places -> PlacesList(state, onClose)
+              MenuTab.Missions -> MissionsList(state, onClose) { tab = it }
               is MenuTab.Nearby -> NearbyList(state, pick.kind, onClose)
               MenuTab.Look -> LookList(state)
             }

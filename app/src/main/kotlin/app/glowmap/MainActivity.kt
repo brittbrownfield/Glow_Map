@@ -956,8 +956,8 @@ private fun MissionCard(m: SideMission, index: Int, onGo: () -> Unit, onDone: ()
 @Composable
 private fun PlaceDetails(place: Place) {
   val context = LocalContext.current
-  val tom by produceState<Result<PlaceInfo?>?>(null, place) { value = runCatching { tomtomPlaceInfo(place) } }
-  val free by produceState<Result<OpenFacts?>?>(null, place) { value = runCatching { openPlaceFacts(place) } }
+  val tom by produceState<Result<PlaceInfo?>?>(null, place) { value = runCatching { cachedPlaceInfo(place) } }
+  val free by produceState<Result<OpenFacts?>?>(null, place) { value = runCatching { cachedOpenFacts(place) } }
   fun open(uri: String) {
     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))) }
   }
@@ -1578,6 +1578,8 @@ internal fun PlaceCallout(
     trip?.let { TrafficNote(it, null, Modifier.padding(horizontal = 12.dp)) }
     val business = place.kind != "address" && place.name != "Dropped pin"
     var details by remember(place) { mutableStateOf(false) }
+    // the free lookups start now, so Info is usually ready by the time it's tapped
+    LaunchedEffect(place) { if (business) prefetchOpenFacts(place) }
     AnimatedVisibility(details && business, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
       PlaceDetails(place)
     }

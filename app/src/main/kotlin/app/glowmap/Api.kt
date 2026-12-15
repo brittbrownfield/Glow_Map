@@ -51,12 +51,12 @@ data class Route(
 
 private const val USER_AGENT = "GlowMap/1.0 (personal navigation app)"
 
-private suspend fun getJson(url: String): JSONObject =
+private suspend fun getJson(url: String, wait: Int = 20_000): JSONObject =
   withContext(Dispatchers.IO) {
     val connection = URL(url).openConnection() as HttpURLConnection
     connection.setRequestProperty("User-Agent", USER_AGENT)
-    connection.connectTimeout = 15_000
-    connection.readTimeout = 20_000
+    connection.connectTimeout = minOf(15_000, wait)
+    connection.readTimeout = wait
     try {
       if (connection.responseCode !in 200..299) {
         error("The server answered ${connection.responseCode}")
@@ -78,11 +78,12 @@ private val overpassServers =
     "https://overpass.kumi.systems/api/interpreter",
   )
 
-private suspend fun overpassJson(query: String): JSONObject {
+private suspend fun overpassJson(query: String, quick: Boolean = false): JSONObject {
   var failure: Exception? = null
-  for (server in overpassServers) {
+  // a quick ask gives each server a few seconds and tries only two
+  for (server in if (quick) overpassServers.take(2) else overpassServers) {
     try {
-      return getJson("$server?data=" + URLEncoder.encode(query, "UTF-8"))
+      return getJson("$server?data=" + URLEncoder.encode(query, "UTF-8"), if (quick) 7_000 else 20_000)
     } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -363,13 +364,15 @@ class OpenFacts(
 )
 
 /** The map's own tags for a place, found by name around its spot, plus what Wikidata knows. */
-suspend fun openPlaceFacts(place: Place): OpenFacts? {
-  if (place.name.isBlank()) return null
+suspend fun openPlaceFacts(place: Place): OpenFacts? = coroutineScope {
+  if (place.name.isBlank()) return@coroutineScope null
+  // Wikipedia by name starts right away, alongside the slower map search
+  val byName = async { runCatching { wikipediaBusiness(place.name.trim()) }.getOrNull() }
   // a forgiving name match: anything unusual (dots, apostrophes, ampersands) matches any letter
   val pattern = place.name.trim().replace(Regex("[^A-Za-z0-9 ]"), ".")
   val around = "around:250,${place.lat},${place.lon}"
-  val query = "[out:json][timeout:15];(nwr($around)[\"name\"~\"^$pattern$\",i];nwr($around)[\"brand\"~\"^$pattern$\",i];);out tags center 6;"
-  val elements = runCatching { overpassJson(query).optJSONArray("elements") }.getOrNull()
+  val query = "[out:json][timeout:8];(nwr($around)[\"name\"~\"^$pattern$\",i];nwr($around)[\"brand\"~\"^$pattern$\",i];);out tags center 6;"
+  val elements = runCatching { overpassJson(query, quick = true).optJSONArray("elements") }.getOrNull()
   val here = doubleArrayOf(place.lon, place.lat)
   val best =
     elements?.let { list ->
@@ -445,18 +448,13 @@ suspend fun openPlaceFacts(place: Place): OpenFacts? {
 
   // a chain the map didn't tag with its brand: Wikipedia by name, if the page is about a business
   if (about.isBlank()) {
-    val name = tag("brand").ifBlank { place.name.trim() }
-    runCatching {
-      val page = getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + URLEncoder.encode(name.replace(' ', '_'), "UTF-8"))
-      val what = page.optString("description").lowercase()
-      val business = Regex("restaurant|chain|company|retail|store|coffee|supermarket|pharmac|franchise|brand|gas station|bank|bakery|cafe|grocery|fast food|fast-food")
-      if (page.optString("type") == "standard" && business.containsMatchIn(what)) {
-        about = page.optString("extract").split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
-        aboutSource = "Wikipedia"
-        if (logo == null) logo = page.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.isNotBlank() }
-      }
+    val page = if (tag("brand").isNotBlank() && tag("brand") != place.name.trim()) runCatching { wikipediaBusiness(tag("brand")) }.getOrNull() else null
+    (page ?: byName.await())?.let { (text, image) ->
+      about = text
+      aboutSource = "Wikipedia"
+      if (logo == null) logo = image
     }
-  }
+  } else byName.cancel()
 
   val website = tag("website", "contact:website", "brand:website").let { if (it.isNotBlank() && !it.startsWith("http")) "https://$it" else it }
   val facts =
@@ -472,8 +470,37 @@ suspend fun openPlaceFacts(place: Place): OpenFacts? {
       website = website,
       menu = tag("website:menu", "contact:menu", "menu:url"),
     )
-  return if (best == null && about.isBlank()) null else facts
+  if (best == null && about.isBlank()) null else facts
 }
+
+/** A Wikipedia page's first sentences and picture, when the page is about a business. */
+private suspend fun wikipediaBusiness(name: String): Pair<String, String?>? {
+  val page = getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + URLEncoder.encode(name.replace(' ', '_'), "UTF-8"), 8_000)
+  val what = page.optString("description").lowercase()
+  val business = Regex("restaurant|chain|company|retail|store|coffee|supermarket|pharmac|franchise|brand|gas station|bank|bakery|cafe|grocery|fast food|fast-food")
+  if (page.optString("type") != "standard" || !business.containsMatchIn(what)) return null
+  val text = page.optString("extract").split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ")
+  return text to page.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.isNotBlank() }
+}
+
+// looked-up details, kept for the session: reopening a card is instant, and nothing is asked twice
+private val detailScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+private val openFactsCache = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<OpenFacts?>>()
+private val tomtomInfoCache = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<PlaceInfo?>>()
+private fun Place.cacheKey() = "$name@${(lat * 10_000).roundToInt()},${(lon * 10_000).roundToInt()}"
+
+/** Starts the free lookups as soon as a place's card shows, so Info is ready when tapped. */
+fun prefetchOpenFacts(place: Place) {
+  openFactsCache.computeIfAbsent(place.cacheKey()) { detailScope.async { runCatching { openPlaceFacts(place) }.getOrNull() } }
+}
+
+suspend fun cachedOpenFacts(place: Place): OpenFacts? {
+  prefetchOpenFacts(place)
+  return openFactsCache.getValue(place.cacheKey()).await()
+}
+
+suspend fun cachedPlaceInfo(place: Place): PlaceInfo? =
+  tomtomInfoCache.computeIfAbsent(place.cacheKey()) { detailScope.async { runCatching { tomtomPlaceInfo(place) }.getOrNull() } }.await()
 
 /** OpenStreetMap's hours ("Mo-Fr 06:00-22:00; Sa,Su 07:00-23:00") in words people read. */
 private fun prettyHours(raw: String): String {

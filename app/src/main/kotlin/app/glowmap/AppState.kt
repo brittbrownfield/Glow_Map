@@ -23,6 +23,25 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val OFF_ROUTE_METERS = 50.0
+
+/** Within this of the route line, the car is drawn on it, like it's driving the road. */
+private const val SNAP_METERS = 30.0
+
+/**
+ * The latest fix as the map should draw it. On the route it carries how far along it is, so the
+ * map can keep the car rolling smoothly down the road between fixes.
+ */
+class CarFix(
+  val lon: Double,
+  val lat: Double,
+  val bearing: Double,
+  /** meters per second */
+  val speed: Double,
+  /** when it arrived, on the System.nanoTime clock that frames use */
+  val time: Long,
+  val track: RouteTrack?,
+  val along: Double,
+)
 private const val ARRIVED_METERS = 25.0
 private const val REROUTE_PAUSE_MS = 10_000L
 
@@ -77,6 +96,10 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   /** The direction of travel, in degrees clockwise from north. */
   var heading by mutableStateOf(0.0)
+
+  /** Where the map draws the car; see [CarFix]. */
+  var carFix by mutableStateOf<CarFix?>(null)
+  private var lastPosition: RoutePosition? = null
     private set
 
   var themeChoice by mutableStateOf(ThemeChoice.Auto)
@@ -193,18 +216,35 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   fun startLocation() {
     val manager = locationManager ?: return
     if (locationStarted) return
+    // the phone's fused location blends GPS with its motion sensors: steadier than raw GPS, and
+    // it never hands over a rough cell-tower guess while GPS is working
+    val fused =
+      android.os.Build.VERSION.SDK_INT >= 31 &&
+        runCatching { manager.hasProvider(LocationManager.FUSED_PROVIDER) && manager.isProviderEnabled(LocationManager.FUSED_PROVIDER) }
+          .getOrDefault(false)
     val providers =
-      listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter {
-        runCatching { manager.isProviderEnabled(it) }.getOrDefault(false)
-      }
+      if (fused) listOf(LocationManager.FUSED_PROVIDER)
+      else
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter {
+          runCatching { manager.isProviderEnabled(it) }.getOrDefault(false)
+        }
     if (providers.isEmpty()) message = "Location is off. Turn it on in your phone's settings."
     else locationStarted = true
     providers.forEach { provider ->
-        runCatching { manager.getLastKnownLocation(provider) }.getOrNull()?.let {
-          if (location == null) onLocation(it)
-        }
+      runCatching { manager.getLastKnownLocation(provider) }.getOrNull()?.let {
+        if (location == null) onLocation(it)
+      }
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+        val request =
+          android.location.LocationRequest.Builder(1000L)
+            .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY)
+            .setMinUpdateIntervalMillis(500L)
+            .build()
+        manager.requestLocationUpdates(provider, request, context.mainExecutor, listener)
+      } else {
         manager.requestLocationUpdates(provider, 1000L, 0F, listener, Looper.getMainLooper())
       }
+    }
   }
 
   fun chooseTheme(choice: ThemeChoice) {
@@ -230,9 +270,16 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       old != null &&
         new.provider == LocationManager.NETWORK_PROVIDER &&
         old.provider == LocationManager.GPS_PROVIDER &&
-        new.time - old.time < 10_000
+        new.time - old.time < 30_000
     )
       return
+    if (old != null) {
+      val seconds = (new.elapsedRealtimeNanos - old.elapsedRealtimeNanos) / 1e9
+      // a rough fix right after a sharp one is noise, not a move
+      if (seconds in 0.0..20.0 && new.accuracy > 3 * maxOf(old.accuracy, 8F)) return
+      // and a jump faster than any car is a glitch
+      if (seconds > 0 && new.accuracy > 15F && old.distanceTo(new) / seconds > 70) return
+    }
     val firstFix = old == null
     derivedSpeed =
       if (new.hasSpeed() || old == null) null
@@ -243,11 +290,13 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     location = new
     if (new.hasBearing() && new.hasSpeed() && new.speed > 2F) heading = new.bearing.toDouble()
     if (firstFix) updateTheme()
+    lastPosition = null
     if (navigating) {
       lastTripFix?.let { if (new.accuracy < 50F) tripMeters += it.distanceTo(new) }
       lastTripFix = new
       guide(new)
     }
+    publishFix(new)
     refreshIncidents(new)
     checkSpeedLimit(new)
   }
@@ -858,12 +907,27 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     following = true
   }
 
+  private fun publishFix(here: Location) {
+    val moving = (if (here.hasSpeed()) here.speed else derivedSpeed ?: 0F).toDouble()
+    val speed = if (moving < 0.7) 0.0 else moving
+    val position = lastPosition
+    val line = track
+    carFix =
+      if (navigating && position != null && line != null && position.offRoute <= SNAP_METERS) {
+        val spot = line.pointAt(position.along)
+        CarFix(spot[0], spot[1], heading, speed, System.nanoTime(), line, position.along)
+      } else {
+        CarFix(here.longitude, here.latitude, heading, speed, System.nanoTime(), null, 0.0)
+      }
+  }
+
   private fun guide(here: Location) {
     if (navigating) checkFaster(here)
     val track = track ?: return
     val route = route ?: return
     val position = track.locate(here.longitude, here.latitude, lastSegment)
     lastSegment = position.segment
+    lastPosition = position
     // on the route, the posted limit comes with it; elsewhere the map's own data is asked
     val posted = route.limits.firstOrNull { position.segment >= it.from && position.segment < it.to }?.mph
     val fromRoute = posted != null && position.offRoute <= OFF_ROUTE_METERS
@@ -871,7 +935,9 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     if (fromRoute) speedLimit = posted else if (limitFromRoute) speedLimit = null
     limitFromRoute = fromRoute
     if (!here.hasSpeed() || here.speed < 2F) heading = track.bearingAt(position.segment)
-    routeLine = track.remainingPoints(position, here.longitude, here.latitude)
+    // the line starts on the road under the car, not at the fix beside it
+    val start = if (position.offRoute <= SNAP_METERS) track.pointAt(position.along) else doubleArrayOf(here.longitude, here.latitude)
+    routeLine = track.remainingPoints(position, start[0], start[1])
 
     val remaining = (track.length - position.along).coerceAtLeast(0.0)
     if (remaining < ARRIVED_METERS) {

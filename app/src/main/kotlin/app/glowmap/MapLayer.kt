@@ -28,6 +28,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.isActive
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -297,35 +304,151 @@ fun GlowMapLayer(
   }
 
   val location = state.location
-  LaunchedEffect(map, location, state.heading, state.following, state.navigating) {
+  // where the car is drawn: it glides toward each fix and keeps rolling between them
+  var carShown by remember { mutableStateOf<LatLng?>(null) }
+  var carBearing by remember { mutableDoubleStateOf(0.0) }
+
+  // every frame: move the car a little, and keep the camera on it, like a game's chase camera
+  LaunchedEffect(map) {
     val m = map ?: return@LaunchedEffect
-    val here = location ?: return@LaunchedEffect
-    if (!state.following) return@LaunchedEffect
-    val nav = state.navigating
-    val height = mapView.height.toDouble()
-    val position =
-      CameraPosition.Builder()
-        .target(LatLng(here.latitude, here.longitude))
-        // browsing sits higher up and flatter, like a game's map screen
-        .zoom(if (nav) 16.8 else 14.8)
-        .tilt(if (nav) 60.0 else 30.0)
-        .bearing(if (nav) state.heading else m.cameraPosition.bearing)
-        .padding(0.0, height * (if (nav) 0.45 else 0.15), 0.0, 0.0)
-        .build()
-    m.easeCamera(CameraUpdateFactory.newCameraPosition(position), 900)
+    var lat = Double.NaN
+    var lon = 0.0
+    var bearing = 0.0
+    var along = 0.0
+    var alongTrack: RouteTrack? = null
+    var last = 0L
+    var zoom = m.cameraPosition.zoom
+    var tilt = m.cameraPosition.tilt
+    var top = 0.0
+    var bottom = 0.0
+    var wasFollowing = false
+    var blendFrom: CameraPosition? = null
+    var blendStart = 0L
+    var moved: CameraPosition? = null
+    while (isActive) {
+      val now = withFrameNanos { it }
+      val dt = if (last == 0L) 0.016 else ((now - last) / 1e9).coerceIn(0.0, 0.1)
+      last = now
+      val fix = state.carFix ?: continue
+      fun ease(rate: Double) = 1 - exp(-dt * rate)
+      val age = ((now - fix.time) / 1e9).coerceIn(0.0, 2.5)
+
+      // where the car should be right now: the last fix, rolled forward at its speed
+      val goal: DoubleArray
+      val goalBearing: Double
+      val line = fix.track
+      if (line != null) {
+        val predicted = fix.along + fix.speed * age
+        if (alongTrack !== line || abs(predicted - along) > 60) {
+          along = predicted
+          alongTrack = line
+        } else {
+          // on the road it only ever rolls forward, so a late fix never drags it back
+          along = maxOf(along, along + (predicted - along) * ease(3.0))
+        }
+        goal = line.pointAt(along)
+        val ahead = line.pointAt(along + 25)
+        goalBearing = if (distance(goal, ahead) > 3) bearingBetween(goal, ahead) else fix.bearing
+      } else {
+        alongTrack = null
+        val d = fix.speed * age
+        val rad = Math.toRadians(fix.bearing)
+        goal =
+          doubleArrayOf(
+            fix.lon + d * sin(rad) / (111_320.0 * cos(Math.toRadians(fix.lat))),
+            fix.lat + d * cos(rad) / 111_320.0,
+          )
+        goalBearing = fix.bearing
+      }
+      if (lat.isNaN() || distance(doubleArrayOf(lon, lat), goal) > 300) {
+        lon = goal[0]
+        lat = goal[1]
+        bearing = goalBearing
+      } else {
+        val k = ease(if (line != null) 12.0 else 5.0)
+        lon += (goal[0] - lon) * k
+        lat += (goal[1] - lat) * k
+      }
+      bearing = (bearing + turn(bearing, goalBearing) * ease(3.0) + 360) % 360
+      carShown = LatLng(lat, lon)
+      carBearing = bearing
+
+      val following = state.following
+      if (!following) {
+        wasFollowing = false
+        continue
+      }
+      val nav = state.navigating
+      val h = mapView.height.toDouble()
+      // driving: zoomed out more the faster you go, tilted to look down the road, the car low on
+      // the screen but well above the speed signs and trip bar
+      val mph = fix.speed * 2.237
+      val zoomGoal =
+        if (nav) (17.2 - (mph - 20).coerceIn(0.0, 50.0) * 0.028) + (if ((state.guidance?.toStep ?: 1e9) < 250) 0.4 else 0.0)
+        else 14.8
+      val tiltGoal = if (nav) 55.0 else 30.0
+      val bottomGoal = if (nav) state.overlayBottomPx.toDouble() else 0.0
+      val topGoal = if (nav) (h - bottomGoal - 2 * h * 0.1).coerceAtLeast(0.0) else h * 0.15
+      if (!wasFollowing) {
+        blendFrom = m.cameraPosition
+        blendStart = now
+        zoom = zoomGoal
+        tilt = tiltGoal
+        top = topGoal
+        bottom = bottomGoal
+      }
+      wasFollowing = true
+      zoom += (zoomGoal - zoom) * ease(1.2)
+      tilt += (tiltGoal - tilt) * ease(2.0)
+      top += (topGoal - top) * ease(3.0)
+      bottom += (bottomGoal - bottom) * ease(3.0)
+      var target = LatLng(lat, lon)
+      var camBearing = if (nav) bearing else m.cameraPosition.bearing
+      var z = zoom
+      var t = tilt
+      var padTop = top
+      var padBottom = bottom
+      // a recenter or a new trip swings over from wherever the map was
+      val from = blendFrom
+      val b = ((now - blendStart) / 0.9e9).coerceIn(0.0, 1.0)
+      if (from != null && b < 1) {
+        val e = b * b * (3 - 2 * b)
+        val start = from.target ?: target
+        val pad = from.padding ?: doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+        target = LatLng(start.latitude + (target.latitude - start.latitude) * e, start.longitude + (target.longitude - start.longitude) * e)
+        camBearing = (from.bearing + turn(from.bearing, camBearing) * e + 360) % 360
+        z = from.zoom + (z - from.zoom) * e
+        t = from.tilt + (t - from.tilt) * e
+        padTop = pad[1] + (padTop - pad[1]) * e
+        padBottom = pad[3] + (padBottom - pad[3]) * e
+      }
+      val position =
+        CameraPosition.Builder().target(target).zoom(z).tilt(t).bearing(camBearing)
+          .padding(0.0, padTop, 0.0, padBottom).build()
+      // parked, nothing changes, so the map isn't redrawn for nothing
+      val prev = moved
+      if (
+        prev == null || b < 1 ||
+          abs((prev.target?.latitude ?: 0.0) - target.latitude) > 1e-7 ||
+          abs((prev.target?.longitude ?: 0.0) - target.longitude) > 1e-7 ||
+          abs(turn(prev.bearing, camBearing)) > 0.02 || abs(prev.zoom - z) > 0.001 ||
+          abs(prev.tilt - t) > 0.05 || abs((prev.padding?.get(1) ?: 0.0) - padTop) > 0.5
+      ) {
+        m.moveCamera(CameraUpdateFactory.newCameraPosition(position))
+        moved = position
+      }
+    }
   }
 
   Box(modifier) {
     AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
     val m = map
     // the car first, so the destination and place cards draw over it
-    if (m != null && location != null) {
-      val point =
-        remember(cameraTick, location) {
-          m.projection.toScreenLocation(LatLng(location.latitude, location.longitude))
-        }
+    val shown = carShown
+    if (m != null && location != null && shown != null) {
+      val point = remember(cameraTick, shown) { m.projection.toScreenLocation(shown) }
       val sizePx = with(LocalDensity.current) { 58.dp.toPx() }
-      val rotation = (state.heading - m.cameraPosition.bearing).toFloat()
+      val rotation = (carBearing - m.cameraPosition.bearing).toFloat()
       CarMarker(
         color = Color(android.graphics.Color.parseColor(routeColor(state.theme))),
         rotation = rotation,
@@ -463,3 +586,6 @@ fun MissionMarker(mission: Mission, away: String?, modifier: Modifier = Modifier
     }
   }
 }
+
+/** The shortest turn from [from] to [to], in degrees, negative to the left. */
+private fun turn(from: Double, to: Double): Double = ((to - from + 540) % 360) - 180

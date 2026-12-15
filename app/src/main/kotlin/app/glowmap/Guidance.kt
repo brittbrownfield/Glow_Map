@@ -64,6 +64,23 @@ class RouteTrack(val route: Route) {
     return best
   }
 
+  /** The spot [along] meters down the route, as lon/lat. */
+  fun pointAt(along: Double): DoubleArray {
+    if (points.isEmpty()) return doubleArrayOf(0.0, 0.0)
+    val d = along.coerceIn(0.0, length)
+    var lo = 0
+    var hi = points.size - 1
+    while (hi - lo > 1) {
+      val mid = (lo + hi) / 2
+      if (cumulative[mid] <= d) lo = mid else hi = mid
+    }
+    val seg = cumulative[hi] - cumulative[lo]
+    val t = if (seg > 0) (d - cumulative[lo]) / seg else 0.0
+    val a = points[lo]
+    val b = points[hi]
+    return doubleArrayOf(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+  }
+
   /** The route ahead of [along], for drawing what's left of it. */
   fun remainingPoints(position: RoutePosition, lon: Double, lat: Double): List<DoubleArray> =
     listOf(doubleArrayOf(lon, lat)) + points.drop(position.segment + 1)
@@ -157,4 +174,11 @@ fun spokenDistance(meters: Double): String {
 fun formatDuration(seconds: Double): String {
   val minutes = (seconds / 60).roundToInt().coerceAtLeast(1)
   return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+}
+
+/** The direction from [a] to [b], in degrees clockwise from north. */
+fun bearingBetween(a: DoubleArray, b: DoubleArray): Double {
+  val x = (b[0] - a[0]) * cos(Math.toRadians(a[1]))
+  val y = b[1] - a[1]
+  return (Math.toDegrees(atan2(x, y)) + 360) % 360
 }

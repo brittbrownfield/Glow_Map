@@ -540,7 +540,7 @@ suspend fun streetPhotos(place: Place): List<String> {
           )
         val list = json.optJSONArray("data") ?: return@runCatching emptyList<String>()
         val target = doubleArrayOf(place.lon, place.lat)
-        class Shot(val url: String, val facing: Double, val meters: Double, val at: Long, val pano: Boolean)
+        class Shot(val url: String, val facing: Double, val meters: Double, val at: Long, val pano: Boolean, val spot: DoubleArray)
         val shots = (0 until list.length()).mapNotNull { i ->
           val o = list.optJSONObject(i) ?: return@mapNotNull null
           val url = o.optString("thumb_1024_url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -557,14 +557,22 @@ suspend fun streetPhotos(place: Place): List<String> {
             // a 360° photo looks every way: the app cuts out the slice facing the place.
             // The middle of the picture is where the camera pointed
             val across = ((((toPlace - angle) % 360) + 360 + 180) % 360) / 360.0
-            return@mapNotNull Shot("$url#pano=$across", 0.0, meters, o.optLong("captured_at"), true)
+            return@mapNotNull Shot("$url#pano=$across", 0.0, meters, o.optLong("captured_at"), true, from)
           }
           val off = kotlin.math.abs(((toPlace - angle + 540) % 360) - 180)
-          if (off > 50) return@mapNotNull null
-          Shot(url, off, meters, o.optLong("captured_at"), false)
+          if (off > 30) return@mapNotNull null
+          Shot(url, off, meters, o.optLong("captured_at"), false, from)
         }
         // ordinary photos aimed at it first, then the panoramas' slices, newest first
-        shots.sortedWith(compareBy<Shot>({ it.pano }, { it.facing > 25 }, { it.meters > 50 }, { -it.at })).take(4).map { it.url }
+        val ranked = shots.sortedWith(compareBy<Shot>({ it.pano }, { it.facing > 15 }, { it.meters > 50 }, { -it.at }))
+        // no near-twins: each photo taken at least 15 m from the ones already picked
+        val picked = mutableListOf<Pair<Shot, DoubleArray>>()
+        for (shot in ranked) {
+          val at = shot.spot
+          if (picked.none { distance(it.second, at) < 15 }) picked += shot to at
+          if (picked.size == 4) break
+        }
+        picked.map { it.first.url }
       }.getOrDefault(emptyList())
     }
   }.await()
@@ -574,3 +582,9 @@ suspend fun streetPhotos(place: Place): List<String> {
 fun prefetchStreetPhotos(place: Place) {
   if (BuildConfig.MAPILLARY_TOKEN.isNotBlank()) detailScope.async { streetPhotos(place) }
 }
+
+private val brandCache = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Pair<String, String?>?>>()
+
+/** Wikipedia's lines and logo for a chain, by its brand name. */
+suspend fun brandFacts(brand: String): Pair<String, String?>? =
+  brandCache.computeIfAbsent(brand) { detailScope.async { runCatching { wikipediaBusiness(brand) }.getOrNull() } }.await()

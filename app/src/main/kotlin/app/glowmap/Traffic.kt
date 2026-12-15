@@ -406,6 +406,8 @@ class PlaceInfo(
   val price: String,
   val photos: List<String>,
   val about: String,
+  /** The chain it belongs to, as TomTom names it ("Sonic Drive-In"). */
+  val brand: String = "",
 )
 
 /** Everything TomTom knows about a place; looks it up by name and spot when it has no id yet. */
@@ -462,6 +464,7 @@ suspend fun tomtomPlaceInfo(place: Place): PlaceInfo? {
     price = price,
     photos = photos,
     about = about,
+    brand = poi.optJSONArray("brands")?.optJSONObject(0)?.optString("name").orEmpty(),
   )
 }
 
@@ -515,15 +518,16 @@ suspend fun loadPhoto(url: String): android.graphics.Bitmap? =
   }
 
 /**
- * The part of a 360° photo facing one way: a 90° slice centred at [across] (0 to 1 along the
+ * The part of a 360° photo facing one way: a 60° slice centred at [across] (0 to 1 along the
  * picture), and only the middle band, so neither the sky nor the car's hood fills it.
  */
 private fun panoSlice(pano: android.graphics.Bitmap, across: Double): android.graphics.Bitmap {
   val w = pano.width
   val h = pano.height
-  val sliceW = w / 4
-  val top = (h * 0.30).toInt()
-  val sliceH = (h * 0.40).toInt().coerceAtLeast(1)
+  // a 60° slice: about what a phone camera sees, so the place isn't tiny
+  val sliceW = w / 6
+  val top = (h * 0.35).toInt()
+  val sliceH = (h * 0.30).toInt().coerceAtLeast(1)
   val left = ((across * w).toInt() - sliceW / 2 + w) % w
   val out = android.graphics.Bitmap.createBitmap(sliceW, sliceH, android.graphics.Bitmap.Config.ARGB_8888)
   val canvas = android.graphics.Canvas(out)

@@ -976,6 +976,10 @@ private fun PlaceDetails(place: Place) {
     }
     val t = tom?.getOrNull()
     val o = free?.getOrNull()
+    // a chain the free lookup couldn't place: Wikipedia by the brand name TomTom gives
+    val brandName = t?.brand?.takeIf { it.isNotBlank() && free != null && o?.about.isNullOrBlank() }
+    val brand by produceState<Pair<String, String?>?>(null, brandName) { value = brandName?.let { brandFacts(it) } }
+    val logo = o?.logo ?: brand?.second
     val still = tom == null || free == null
 
     // what it is: logo, kind of food or shop, rating, price
@@ -988,7 +992,7 @@ private fun PlaceDetails(place: Place) {
       )
     // the brand's logo beside what it is and whether it's open
     Row(verticalAlignment = Alignment.CenterVertically) {
-      o?.logo?.let {
+      logo?.let {
         PlaceImage(it, Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.White).padding(3.dp), ContentScale.Fit)
         Spacer(Modifier.width(10.dp))
       }
@@ -1029,7 +1033,7 @@ private fun PlaceDetails(place: Place) {
         }
       }
     }
-    val about = o?.about?.ifBlank { null } ?: t?.about?.ifBlank { null }
+    val about = o?.about?.ifBlank { null } ?: brand?.first ?: t?.about?.ifBlank { null }
     if (about != null) {
       var more by remember(place) { mutableStateOf(false) }
       Text(
@@ -1062,7 +1066,7 @@ private fun PlaceDetails(place: Place) {
     val credit =
       listOfNotNull(
         if (o != null) "OpenStreetMap" else null,
-        o?.aboutSource?.ifBlank { null },
+        o?.aboutSource?.ifBlank { null } ?: if (brand != null) "Wikipedia" else null,
         if (street.isNotEmpty()) "Mapillary" else null,
         if (t != null) "TomTom" else null,
       )

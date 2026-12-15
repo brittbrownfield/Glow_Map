@@ -1520,7 +1520,26 @@ internal fun PlaceCallout(
       modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
     )
     trip?.let { TrafficNote(it, null, Modifier.padding(horizontal = 12.dp)) }
-    Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.End) {
+    val business = place.kind != "address" && place.name != "Dropped pin"
+    var details by remember(place) { mutableStateOf(false) }
+    AnimatedVisibility(details && business, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+      PlaceDetails(place)
+    }
+    Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+      if (business) {
+        Text(
+          if (details) "Hide info" else "ⓘ Info",
+          color = if (details) Pink else Color.White,
+          fontSize = 15.sp,
+          fontWeight = FontWeight.SemiBold,
+          modifier =
+            Modifier.clip(RoundedCornerShape(16.dp))
+              .border(1.dp, Color.White.copy(alpha = 0.35F), RoundedCornerShape(16.dp))
+              .clickable { details = !details }
+              .padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+      }
+      Spacer(Modifier.weight(1F))
       Prompt(goLabel, filled = true, onClick = onGo) {
         Icon(painterResource(R.drawable.ic_navigation), null, tint = Color.White, modifier = Modifier.size(16.dp))
       }

@@ -78,6 +78,8 @@ private fun stepOf(instruction: JSONObject): Step? {
   val roads = instruction.optJSONArray("roadNumbers")
   val name =
     instruction.optString("street").ifBlank { roads?.optString(0).orEmpty() }
+      // a few road names come back misspelled as "Highwayy"
+      .replace(Regex("\\b(Highway|Hwy)y\\b"), "$1")
   return Step(
     type = type,
     modifier = modifier,
@@ -111,16 +113,22 @@ suspend fun fetchTrafficRoute(fromLat: Double, fromLon: Double, toLat: Double, t
   val length = summary.getDouble("lengthInMeters")
   // each step runs from its own maneuver to the next one
   val instructions = route.optJSONObject("guidance")?.optJSONArray("instructions") ?: JSONArray()
-  val found = ArrayList<Pair<Step, Double>>()
+  val found = ArrayList<Triple<Step, Double, Double>>()
   for (i in 0 until instructions.length()) {
     val instruction = instructions.getJSONObject(i)
     val step = stepOf(instruction) ?: continue
-    found += step to instruction.optDouble("routeOffsetInMeters", 0.0)
+    // each instruction says how long the drive takes up to it, so every step gets its own time:
+    // a mile of side streets then takes as long as it really does, not a highway mile's worth
+    found += Triple(step, instruction.optDouble("routeOffsetInMeters", 0.0), instruction.optDouble("travelTimeInSeconds", -1.0))
   }
+  val total = summary.getDouble("travelTimeInSeconds")
+  val timed = found.all { it.third >= 0 }
   val steps =
-    found.mapIndexed { i, (step, offset) ->
-      val next = found.getOrNull(i + 1)?.second ?: length
-      step.copy(distance = (next - offset).coerceAtLeast(0.0))
+    found.mapIndexed { i, (step, offset, at) ->
+      val nextStep = found.getOrNull(i + 1)
+      val next = nextStep?.second ?: length
+      val until = nextStep?.third ?: total
+      step.copy(distance = (next - offset).coerceAtLeast(0.0), duration = if (timed) (until - at).coerceAtLeast(0.0) else 0.0)
     }
   val sections = route.optJSONArray("sections") ?: JSONArray()
   val jams =

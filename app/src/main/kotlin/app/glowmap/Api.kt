@@ -31,6 +31,8 @@ data class Step(
   val exit: Int,
   val distance: Double,
   val lanes: List<Lane> = emptyList(),
+  /** Seconds the server expects this step to take; 0 when it didn't say. */
+  val duration: Double = 0.0,
 )
 
 data class Route(
@@ -208,6 +210,7 @@ suspend fun fetchRoute(fromLat: Double, fromLon: Double, toLat: Double, toLon: D
         exit = maneuver.optInt("exit", 0),
         distance = step.optDouble("distance", 0.0),
         lanes = lanesOf(step),
+        duration = step.optDouble("duration", 0.0),
       )
     }
   return Route(points, route.getDouble("distance"), route.getDouble("duration"), steps)

@@ -859,9 +859,12 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     trafficCheck = now
     val place = destination ?: return
     val current = guidance?.remainingSeconds ?: return
+    val model = lastModelSeconds
     scope.launch {
       val fresh = runCatching { routeTo(here, place) }.getOrNull() ?: return@launch
       val saves = current - fresh.duration
+      // the same way still: its fresh time keeps the arrival honest as traffic changes
+      if (navigating && model > 30) etaScale = (fresh.duration / model).coerceIn(0.6, 2.5)
       if (navigating && saves > 120) {
         useRoute(fresh)
         spoken.clear()
@@ -873,7 +876,34 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     }
   }
 
+  /**
+   * Seconds left: the steps still ahead at their own expected times, plus the part of the
+   * current one not yet driven. Falls back to the route's average speed without step times.
+   */
+  private fun remainingTime(route: Route, track: RouteTrack, next: Int, toStep: Double, remaining: Double): Double {
+    val steps = route.steps
+    if (track.length <= 0) return 0.0
+    if (steps.none { it.duration > 0 }) return route.duration * remaining / track.length
+    var seconds = 0.0
+    for (i in next until steps.size) seconds += steps[i].duration
+    val current = next - 1
+    if (current >= 0) {
+      val start = track.stepStarts[current]
+      val end = track.stepStarts.getOrNull(next) ?: track.length
+      val span = end - start
+      if (span > 1) seconds += steps[current].duration * (toStep / span).coerceIn(0.0, 1.0)
+    } else {
+      seconds += route.duration * toStep / track.length
+    }
+    return seconds
+  }
+
+  // live traffic's latest view of the trip, as a factor on the step times
+  private var etaScale = 1.0
+  private var lastModelSeconds = 0.0
+
   private fun useRoute(new: Route) {
+    etaScale = 1.0
     route = new
     track = RouteTrack(new)
     routeLine = null
@@ -1056,8 +1086,9 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         ?: route.steps.lastIndex
     val step = route.steps[next]
     val toStep = (track.stepStarts[next] - position.along).coerceAtLeast(0.0)
-    val seconds = if (track.length > 0) route.duration * remaining / track.length else 0.0
-    guidance = Guidance(step, toStep, remaining, seconds)
+    val model = remainingTime(route, track, next, toStep, remaining)
+    lastModelSeconds = model
+    guidance = Guidance(step, toStep, remaining, model * etaScale)
     announce(next, step, toStep)
   }
 

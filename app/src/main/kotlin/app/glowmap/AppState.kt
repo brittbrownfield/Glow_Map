@@ -274,25 +274,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       }
     }
     loadGlowColors()
-    tts =
-      TextToSpeech(context) { status ->
-        if (status == TextToSpeech.SUCCESS) {
-          tts?.language = Locale.US
-          // spoken as directions, so music dips under them instead of stopping
-          tts?.setAudioAttributes(voiceAttributes)
-          tts?.setOnUtteranceProgressListener(
-            object : android.speech.tts.UtteranceProgressListener() {
-              override fun onStart(utteranceId: String?) {}
-
-              override fun onDone(utteranceId: String?) = releaseVoiceFocus()
-
-              @Deprecated("Deprecated in Java")
-              override fun onError(utteranceId: String?) = releaseVoiceFocus()
-            }
-          )
-          ttsReady = true
-        }
-      }
+    startVoice()
     themeJob = scope.launch {
       while (isActive) {
         updateTheme()
@@ -1138,6 +1120,115 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   private fun releaseVoiceFocus() {
     runCatching { context.getSystemService(android.media.AudioManager::class.java)?.abandonAudioFocusRequest(voiceFocus) }
+  }
+
+  /** One of the phone's English voices, with a plain name for the menu. */
+  data class VoiceOption(val id: String, val label: String, val detail: String)
+
+  /** The voices to choose from; filled once the speech engine is up. */
+  var voices by mutableStateOf<List<VoiceOption>>(emptyList())
+    private set
+
+  /** The chosen voice, or blank for the best one automatically. */
+  var voiceChoice by mutableStateOf(prefs.getString("voice", "").orEmpty())
+    private set
+
+  /** Whether Google's speech engine is in use; others tend to sound robotic. */
+  var googleVoice by mutableStateOf(false)
+    private set
+
+  // Google's engine has the natural voices; many phones default to their maker's own engine
+  private fun startVoice() {
+    val google = "com.google.android.tts"
+    val hasGoogle = runCatching { context.packageManager.getPackageInfo(google, 0) }.isSuccess
+    var engine: TextToSpeech? = null
+    engine =
+      TextToSpeech(
+        context,
+        { status ->
+          val e = engine
+          if (status == TextToSpeech.SUCCESS && e != null) {
+            tts = e
+            googleVoice = hasGoogle
+            e.language = Locale.US
+            // spoken as directions, so music dips under them instead of stopping
+            e.setAudioAttributes(voiceAttributes)
+            e.setOnUtteranceProgressListener(
+              object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+
+                override fun onDone(utteranceId: String?) = releaseVoiceFocus()
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) = releaseVoiceFocus()
+              }
+            )
+            loadVoices()
+            ttsReady = true
+          }
+        },
+        if (hasGoogle) google else null,
+      )
+    tts = engine
+  }
+
+  private val accents = listOf("US" to "American", "GB" to "British", "AU" to "Australian", "IN" to "Indian", "NG" to "Nigerian")
+
+  // English voices on the phone itself (they work without signal), best first
+  private fun usableVoices(): List<android.speech.tts.Voice> =
+    runCatching { tts?.voices.orEmpty() }
+      .getOrDefault(emptySet())
+      .filter {
+        it.locale.language == "en" &&
+          !it.isNetworkConnectionRequired &&
+          !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
+          it.quality >= android.speech.tts.Voice.QUALITY_NORMAL
+      }
+      .sortedWith(
+        compareBy<android.speech.tts.Voice>(
+          { v -> accents.indexOfFirst { it.first == v.locale.country }.let { if (it < 0) 99 else it } },
+          { -it.quality },
+          { it.name },
+        )
+      )
+
+  private fun loadVoices() {
+    val found = usableVoices()
+    val counts = mutableMapOf<String, Int>()
+    voices =
+      found.mapNotNull { v ->
+        val accent = accents.firstOrNull { it.first == v.locale.country }?.second ?: v.locale.displayCountry.ifBlank { "English" }
+        val n = (counts[accent] ?: 0) + 1
+        counts[accent] = n
+        // a short list: every American voice, a few of each other accent
+        if (accent != "American" && n > 3) return@mapNotNull null
+        val quality = if (v.quality >= android.speech.tts.Voice.QUALITY_VERY_HIGH) "Very natural" else if (v.quality >= android.speech.tts.Voice.QUALITY_HIGH) "Natural" else "Standard"
+        VoiceOption(v.name, "$accent voice $n", quality)
+      }
+    applyVoice()
+  }
+
+  private fun applyVoice() {
+    val engine = tts ?: return
+    val all = usableVoices()
+    val pick = all.firstOrNull { it.name == voiceChoice } ?: all.firstOrNull { it.locale.country == "US" } ?: all.firstOrNull()
+    if (pick != null) runCatching { engine.voice = pick }
+  }
+
+  /** Uses a voice (blank for automatic) and says a sample line with it. */
+  fun chooseVoice(id: String) {
+    voiceChoice = id
+    prefs.edit().putString("voice", id).apply()
+    applyVoice()
+    if (!muted && ttsReady) {
+      runCatching { context.getSystemService(android.media.AudioManager::class.java)?.requestAudioFocus(voiceFocus) }
+      tts?.speak("In half a mile, turn left onto Main Street.", TextToSpeech.QUEUE_FLUSH, null, "sample")
+    }
+  }
+
+  /** Voices may have been downloaded in the phone's settings since. */
+  fun refreshVoices() {
+    if (ttsReady) loadVoices()
   }
 
   private fun speak(text: String) {

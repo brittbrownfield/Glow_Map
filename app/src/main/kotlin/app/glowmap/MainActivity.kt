@@ -1411,8 +1411,54 @@ private fun LookList(state: AppState) {
   SwatchRow("Route line", GlowColors.route) { state.setGlowColor(AppState.GlowPart.Route, it) }
   SwatchRow("Borders", GlowColors.border) { state.setGlowColor(AppState.GlowPart.Border, it) }
   SwatchRow("Road lights", GlowColors.lights) { state.setGlowColor(AppState.GlowPart.Lights, it) }
+  VoiceList(state)
   // which build this is, to check an update really installed
   MenuNote("Glow Map build ${BuildConfig.VERSION_NAME.removePrefix("glow-")}")
+}
+
+@Composable
+private fun VoiceList(state: AppState) {
+  val context = LocalContext.current
+  // back from the phone's voice settings, newly downloaded voices show up
+  LaunchedEffect(Unit) { state.refreshVoices() }
+  MenuHeader("Voice")
+  MenuNote("Tap a voice to hear it. Voices run on the phone, so they work without signal.")
+  MenuRow(
+    icon = R.drawable.ic_volume_up,
+    color = Pink,
+    label = "Automatic",
+    detail = "The phone's best American voice",
+    selected = state.voiceChoice.isBlank(),
+  ) {
+    state.chooseVoice("")
+  }
+  state.voices.forEachIndexed { i, voice ->
+    MenuRow(
+      icon = R.drawable.ic_volume_up,
+      color = Color(0xFF4FD1FF),
+      label = voice.label,
+      detail = voice.detail,
+      selected = state.voiceChoice == voice.id,
+      index = i + 1,
+    ) {
+      state.chooseVoice(voice.id)
+    }
+  }
+  MenuRow(
+    icon = R.drawable.ic_chevron_right,
+    color = Mute,
+    label = "More voices",
+    detail = if (state.googleVoice) "Download voices in the phone's speech settings" else "Install Speech Services by Google for natural voices",
+    selected = false,
+    chevron = true,
+  ) {
+    val settings = android.content.Intent("com.android.settings.TTS_SETTINGS").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    val store =
+      android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=com.google.android.tts"))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(if (state.googleVoice) settings else store) }
+      .onFailure { runCatching { context.startActivity(settings) } }
+  }
 }
 
 @Composable

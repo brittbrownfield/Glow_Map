@@ -86,7 +86,7 @@ fun missionKind(kind: String?, text: String): Category? {
     has("prescription", "medicine", "pharmacy", "tylenol", "advil", "cvs", "walgreens") -> Category.Pharmacy
     groceryItems -> Category.Grocery
     has("gas", "fuel", "fill up") -> Category.Gas
-    has("dinner", "lunch", "pizza", "takeout", "take out", "burger", "tacos") -> Category.Food
+    has("dinner", "lunch", "pizza", "takeout", "take out", "burger", "tacos", "treat", "dessert", "ice cream", "shake") -> Category.Food
     has("coffee", "latte", "starbucks") -> Category.Coffee
     has("cash", "atm") -> Category.Atm
     // a list of several things is a shopping list

@@ -114,7 +114,8 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   if (!key) { $("nokey").hidden = false; return; }
   $("app").hidden = false;
 
-  const quick = [["🥛","Milk","grocery"],["🛒","Groceries","grocery"],["💊","Pharmacy","pharmacy"],["☕","Coffee","coffee"],["⛽","Gas","gas"],["🍕","Dinner","food"]];
+  // one button per kind of stop, each a different place to go
+  const quick = [["🛒","Groceries","grocery"],["🍕","Dinner","food"],["☕","Coffee","coffee"],["🍦","Treat","food"],["💊","Pharmacy","pharmacy"],["⛽","Gas","gas"],["🏧","Cash","atm"]];
   const icons = { grocery:"🛒", pharmacy:"💊", coffee:"☕", gas:"⛽", food:"🍕", charging:"🔌", atm:"🏧" };
   const whens = ["Now", "On the way home", "Today"];
   const label = { wait:"Sending…", sent:"Sent", on:"On it", done:"Done ✓" };

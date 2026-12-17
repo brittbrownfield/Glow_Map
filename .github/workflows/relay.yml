@@ -33,5 +33,6 @@ jobs:
           fi
           echo "workers.dev subdomain: $sub"
           cd relay
+          set -o pipefail
           npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
           grep -o 'https://[a-z0-9.-]*workers.dev' deploy.log | head -n 1 | sed 's/^/::notice title=Relay address::/'

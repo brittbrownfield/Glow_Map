@@ -23,6 +23,15 @@ jobs:
             echo "::warning::Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to deploy the relay."
             exit 0
           fi
+          # a pasted secret can carry a stray space or line break
+          export CLOUDFLARE_API_TOKEN="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')"
+          export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')"
+          check=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/user/tokens/verify)
+          echo "token check: $(echo "$check" | jq -c '{success, status: .result.status, errors}')"
+          if [ "$(echo "$check" | jq -r '.success')" != "true" ]; then
+            echo "::error::Cloudflare didn't accept the CLOUDFLARE_API_TOKEN secret. Copy the token again (the long value shown once after Create Token) and update the secret."
+            exit 1
+          fi
           # a new account has no workers.dev address yet; claim one so the relay has somewhere to live
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
           sub=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api" | jq -r '.result.subdomain // empty')

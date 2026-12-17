@@ -52,3 +52,16 @@ jobs:
           set -o pipefail
           npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
           grep -o 'https://[a-z0-9.-]*workers.dev' deploy.log | head -n 1 | sed 's/^/::notice title=Relay address::/'
+      - name: Check the relay answers
+        if: ${{ hashFiles('relay/deploy.log') != '' }}
+        run: |
+          url=$(grep -o 'https://[a-z0-9.-]*workers.dev' relay/deploy.log | head -n 1)
+          topic="check$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          # a brand new workers.dev address can take a few minutes to come online
+          for i in $(seq 1 20); do
+            if curl -sf -X POST "$url/$topic" -d '{"t":"check","id":"x"}' > /dev/null; then break; fi
+            sleep 15
+          done
+          got=$(curl -sf "$url/$topic/json?poll=1&since=all" || true)
+          echo "relay answered: $got"
+          echo "$got" | grep -q '"t\\":\\"check' || { echo "::error::The relay didn't hand the test message back"; exit 1; }

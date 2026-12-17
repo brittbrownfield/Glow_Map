@@ -84,13 +84,14 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
     <h2>Missions</h2>
     <div class="list" id="list"></div>
 
-    <p class="note">Tip: add this page to your home screen to keep it one tap away. Missions travel through <a href="https://ntfy.sh" rel="noopener">ntfy.sh</a>, a free message relay, on a private channel only this link knows. Don't send anything secret.</p>
+    <p class="note">Tip: add this page to your home screen to keep it one tap away. Missions travel through Glow Map's own message relay (with the free <a href="https://ntfy.sh" rel="noopener">ntfy.sh</a> relay as a backup), on a private channel only this link knows. Don't send anything secret.</p>
   </section>
 </main>
 
 <script>
 (() => {
-  const RELAY = "https://ntfy.sh/";
+  // Glow Map's own relay first, the free public one as a backup; both speak the same way
+  const RELAYS = ["https://glow-relay.glowmap-d8410105.workers.dev/", "https://ntfy.sh/"];
   const $ = id => document.getElementById(id);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -158,8 +159,15 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   }
   // says why a send failed, in words, with the relay's code for troubleshooting
   async function post(obj) {
+    let first;
+    for (const relay of RELAYS) {
+      try { return await postTo(relay, obj); } catch (err) { first = first || err; }
+    }
+    throw first;
+  }
+  async function postTo(relay, obj) {
     let r;
-    try { r = await fetch(RELAY + key, { method: "POST", body: JSON.stringify(obj) }); }
+    try { r = await fetch(relay + key, { method: "POST", body: JSON.stringify(obj) }); }
     catch { throw new Error("Can't reach the message relay from this network. Try switching between Wi-Fi and mobile data."); }
     if (r.ok) return;
     let why = "";
@@ -229,9 +237,14 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   async function poll() {
     await flush();
     try {
-      const r = await fetch(RELAY + key + "/json?poll=1&since=all");
-      if (!r.ok) throw new Error();
-      const lines = (await r.text()).split("\n");
+      const answers = await Promise.allSettled(RELAYS.map(async relay => {
+        const r = await fetch(relay + key + "/json?poll=1&since=all");
+        if (!r.ok) throw new Error();
+        return r.text();
+      }));
+      const texts = answers.filter(a => a.status === "fulfilled").map(a => a.value);
+      if (!texts.length) throw new Error();
+      const lines = texts.join("\n").split("\n");
       const cancelled = new Set();
       for (const line of lines) {
         let ev, msg; try { ev = JSON.parse(line); msg = JSON.parse(ev.message); } catch { continue; }

@@ -23,6 +23,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,7 +35,8 @@ import org.json.JSONObject
  * message relay, on a private channel whose name is a long random key. Only someone with the
  * dispatch link knows the key, and the link is the only way in, so there are no accounts.
  */
-private const val RELAY = "https://ntfy.sh"
+/** Glow Map's own relay first; the free public one as a backup, read and written the same way. */
+private val RELAYS = listOf("https://glow-relay.glowmap-d8410105.workers.dev", "https://ntfy.sh")
 
 /** Where the dispatcher's page lives; the key rides after the #, so it never reaches the server. */
 const val DISPATCH_PAGE = "https://brittbrownfield.github.io/Glow_Map/dispatch/"
@@ -111,17 +115,32 @@ private suspend fun relay(method: String, url: String, body: String? = null): St
   }
 
 /** Everything on the channel from the last half day, oldest first, as our own messages. */
-suspend fun fetchDispatch(key: String): List<JSONObject> =
-  relay("GET", "$RELAY/$key/json?poll=1&since=all").lineSequence()
-    .mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }
-    .filter { it.optString("event") == "message" }
-    .mapNotNull { runCatching { JSONObject(it.optString("message")) }.getOrNull() }
-    .toList()
+suspend fun fetchDispatch(key: String): List<JSONObject> = coroutineScope {
+  // both relays at once; a mission sent through either one counts, and fails only if both do
+  val answers = RELAYS.map { base -> async { runCatching { relay("GET", "$base/$key/json?poll=1&since=all") } } }.awaitAll()
+  if (answers.none { it.isSuccess }) throw answers.first().exceptionOrNull() ?: IllegalStateException("No relay answered")
+  answers.mapNotNull { it.getOrNull() }.flatMap { text ->
+    text.lineSequence()
+      .mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }
+      .filter { it.optString("event") == "message" }
+      .mapNotNull { runCatching { JSONObject(it.optString("message")) }.getOrNull() }
+      .toList()
+  }
+}
 
 /** Tells the dispatcher how a mission is going. */
 suspend fun postDispatchStatus(key: String, id: String, status: SideStatus) {
   val body = JSONObject().put("t", "status").put("id", id).put("st", status.name.lowercase())
-  relay("POST", "$RELAY/$key", body.toString())
+  var failure: Throwable? = null
+  for (base in RELAYS) {
+    try {
+      relay("POST", "$base/$key", body.toString())
+      return
+    } catch (e: Exception) {
+      if (failure == null) failure = e
+    }
+  }
+  throw failure ?: IllegalStateException("No relay answered")
 }
 
 fun SideMission.toJson(): JSONObject =
@@ -196,12 +215,18 @@ suspend fun syncDispatch(context: Context): List<SideMission> =
     val before = sideMissionsFromJsonText(prefs.getString("side_missions", null))
     var list = before
     val fresh = mutableListOf<SideMission>()
+    // the two relays' messages arrive side by side, so a cancel can come before its mission
+    val cancelled = messages.filter { it.optString("t") == "cancel" }.map { it.optString("id") }.toSet()
     for (m in messages) {
       val id = m.optString("id")
       if (id.isBlank()) continue
       when (m.optString("t")) {
         "mission" -> {
           if (id in known) continue
+          if (id in cancelled) {
+            known += id
+            continue
+          }
           val text = m.optString("text").trim().take(140)
           if (text.isBlank()) continue
           val mission =

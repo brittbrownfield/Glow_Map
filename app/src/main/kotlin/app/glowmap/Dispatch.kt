@@ -81,16 +81,21 @@ fun missionKind(kind: String?, text: String): Category? {
       "cereal", "creamer", "sugar", "suger", "flour", "yogurt", "juice", "chicken", "meat", "veggie", "vegetable", "chips",
       "bars", "rice", "pasta", "coffee beans", "ground coffee", "k-cup", "detergent", "soap",
     )
+  fun words(list: List<String>) = Regex("\\b(" + list.joinToString("|") { Regex.escape(it) } + ")(?:'?s)?\\b").containsMatchIn(t)
+  // spirits by name, brand or emoji ("🔥⚽" is Fireball): in Texas those only come from a liquor store.
+  // beer and wine are sold at the grocery store too, so they only count on their own
+  val spirits = listOf("🔥⚽", "🔥🏀", "🥃", "🍸", "🍹", "🍾", "🍷", "🍺", "🍻", "🥂").any { it in text } || words(listOf("fireball", "rum", "vodka", "tequila", "whiskey", "whisky", "bourbon", "gin", "mezcal", "brandy", "cognac", "scotch", "schnapps", "liqueur", "liquor", "booze", "baileys", "kahlua", "malibu", "captain morgan", "bacardi", "jack daniel", "jameson", "crown royal", "tito", "smirnoff", "grey goose", "patron", "casamigos", "don julio", "jose cuervo", "hennessy", "jager", "jagermeister", "svedka", "absolut", "ketel one", "deep eddy", "high noon", "margarita mix", "minis", "a fifth", "a handle")) || has("drinks")
+  val drinks = spirits || (words(listOf("wine", "beer", "champagne", "prosecco", "seltzer", "seltzers", "white claw", "twisted tea")) && !groceryItems)
   val items = text.split(',', '\n').count { it.isNotBlank() }
   return when {
     has("grocer", "supermarket") -> Category.Grocery
+    drinks -> Category.Drinks
     has("prescription", "medicine", "pharmacy", "tylenol", "advil", "cvs", "walgreens") -> Category.Pharmacy
     groceryItems -> Category.Grocery
     has("gas", "fuel", "fill up") -> Category.Gas
     has("dinner", "lunch", "pizza", "takeout", "take out", "burger", "tacos", "treat", "dessert", "ice cream", "shake") -> Category.Food
     has("coffee", "latte", "starbucks") -> Category.Coffee
     has("cash", "atm") -> Category.Atm
-    has("wine", "beer", "liquor", "vodka", "tequila", "whiskey", "bourbon", "champagne", "seltzer", "drinks") -> Category.Drinks
     // a list of several things is a shopping list
     items >= 3 -> Category.Grocery
     else -> null

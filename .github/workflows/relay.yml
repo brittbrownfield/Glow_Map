@@ -23,6 +23,15 @@ jobs:
             echo "::warning::Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets to deploy the relay."
             exit 0
           fi
+          # a new account has no workers.dev address yet; claim one so the relay has somewhere to live
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain"
+          sub=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api" | jq -r '.result.subdomain // empty')
+          if [ -z "$sub" ]; then
+            sub="glowmap-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+            curl -s -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+              --data "{\"subdomain\":\"$sub\"}" "$api" | jq -c '{success, errors}'
+          fi
+          echo "workers.dev subdomain: $sub"
           cd relay
           npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
           grep -o 'https://[a-z0-9.-]*workers.dev' deploy.log | head -n 1 | sed 's/^/::notice title=Relay address::/'

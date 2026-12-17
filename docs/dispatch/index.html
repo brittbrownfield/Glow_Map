@@ -45,6 +45,7 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
 .m b{display:block;font-size:17px;overflow-wrap:anywhere}.m small{color:var(--mute)}
 .ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:#20233a;flex:none}
 .side{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
+.as{margin:-4px 0 4px;color:var(--mute);font-size:15px}.as b{color:#fff;font-weight:600}.link{background:none;border:0;padding:0;color:var(--mute);font:inherit;text-decoration:underline;cursor:pointer}
 .st{font:400 20px "Bebas Neue",Impact,sans-serif;padding:4px 10px;border-radius:8px;white-space:nowrap}
 .st.sent{color:var(--mute);background:#20233a}.st.wait{color:#ffd166;background:#3a2f12}.st.on{color:#1a1200;background:var(--amber)}.st.done{color:#062016;background:var(--green)}
 .x{background:none;border:0;color:var(--mute);font:500 13px Inter,sans-serif;text-decoration:underline;cursor:pointer;padding:4px}
@@ -66,9 +67,12 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   <section id="app" hidden>
     <div class="hello"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
     <h1>Send a mission</h1>
+    <p class="as" id="as" hidden>From <b id="asname"></b> · <button class="link" id="rename">change</button></p>
 
-    <label for="name">Your name</label>
-    <input id="name" maxlength="40" autocomplete="given-name" autocapitalize="words" placeholder="Like Sarah, so they know it's you">
+    <div id="who">
+      <label for="name">Your name</label>
+      <input id="name" maxlength="40" autocomplete="given-name" autocapitalize="words" placeholder="Just once, so they know it's you">
+    </div>
 
     <label for="need">What do you need?</label>
     <textarea id="need" maxlength="140" placeholder="Milk, and maybe bananas"></textarea>
@@ -125,8 +129,20 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   const hide = id => { hidden.add(id); store.set(hiddenKey, [...hidden].slice(-100)); };
   const save = () => { missions = missions.slice(0, 30); store.set(listKey, missions); };
 
+  // the name is asked once; after that the form is just the mission, with a small "From Sarah" line
   $("name").value = store.get("name", "");
   $("name").addEventListener("input", () => store.set("name", $("name").value.trim()));
+  function who(ask) {
+    const name = $("name").value.trim();
+    const show = ask || !name;
+    $("who").hidden = !show;
+    $("as").hidden = show;
+    $("asname").textContent = name;
+  }
+  $("name").addEventListener("blur", () => { if ($("name").value.trim()) setTimeout(() => who(false), 150); });
+  $("name").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("need").focus(); } });
+  $("rename").addEventListener("click", () => { who(true); $("name").focus(); });
+  who(false);
 
   function chips() {
     $("quick").innerHTML = quick.map(([i, t], n) => `<button class="chip" data-q="${n}" aria-pressed="${said(t)}">${i} ${t}</button>`).join("");
@@ -205,7 +221,7 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   });
   $("send").addEventListener("click", async () => {
     const text = $("need").value.trim().slice(0, 140);
-    if (!$("name").value.trim()) { toast("Add your name first, so they know it's from you.", true); $("name").focus(); return; }
+    if (!$("name").value.trim()) { who(true); toast("Add your name first, so they know it's from you.", true); $("name").focus(); return; }
     if (!text) { $("need").focus(); return; }
     const m = { t: "mission", id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, when, kind, from: $("name").value.trim().slice(0, 40), at: Date.now() };
     $("send").disabled = true;

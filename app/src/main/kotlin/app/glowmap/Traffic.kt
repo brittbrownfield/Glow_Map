@@ -329,10 +329,11 @@ private fun categoryWords(category: Category) =
     Category.Pharmacy -> "pharmacy"
     Category.Parking -> "parking"
     Category.Atm -> "atm"
+    Category.Drinks -> "liquor store"
   }
 
 /** TomTom's own category numbers: an exact match, where the words alone are a fuzzy one. */
-private fun categoryIds(category: Category) =
+private fun categoryIds(category: Category): String? =
   when (category) {
     Category.Gas -> "7311"
     Category.Charging -> "7309"
@@ -342,6 +343,8 @@ private fun categoryIds(category: Category) =
     Category.Pharmacy -> "7326"
     Category.Parking -> "7369,7313"
     Category.Atm -> "7397"
+    // no confirmed number for liquor stores: the words alone, filtered below
+    Category.Drinks -> null
   }
 
 /** The closest places of a kind. */
@@ -350,7 +353,8 @@ suspend fun tomtomCategory(category: Category, lat: Double, lon: Double): List<P
     "https://api.tomtom.com/search/2/categorySearch/${enc(categoryWords(category))}.json" +
       "?key=$key&lat=$lat&lon=$lon&radius=15000&limit=25&language=en-US"
   // the exact category first; the words alone if that finds nothing
-  val exact = runCatching { placesFrom(tomtom("$base&categorySet=${categoryIds(category)}")) }.getOrDefault(emptyList())
+  val ids = categoryIds(category)
+  val exact = if (ids == null) emptyList() else runCatching { placesFrom(tomtom("$base&categorySet=$ids")) }.getOrDefault(emptyList())
   return (exact.ifEmpty { placesFrom(tomtom(base)) })
     // the search is fuzzy: "supermarket" also brings back Macy's. Keep what TomTom files under this
     // kind, plus anything it didn't file at all

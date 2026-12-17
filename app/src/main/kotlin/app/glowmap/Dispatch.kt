@@ -71,6 +71,7 @@ fun missionKind(kind: String?, text: String): Category? {
     "food" -> return Category.Food
     "charging" -> return Category.Charging
     "atm" -> return Category.Atm
+    "drinks" -> return Category.Drinks
   }
   val t = " ${text.lowercase()} "
   fun has(vararg words: String) = words.any { Regex("\\b$it").containsMatchIn(t) }
@@ -89,6 +90,7 @@ fun missionKind(kind: String?, text: String): Category? {
     has("dinner", "lunch", "pizza", "takeout", "take out", "burger", "tacos", "treat", "dessert", "ice cream", "shake") -> Category.Food
     has("coffee", "latte", "starbucks") -> Category.Coffee
     has("cash", "atm") -> Category.Atm
+    has("wine", "beer", "liquor", "vodka", "tequila", "whiskey", "bourbon", "champagne", "seltzer", "drinks") -> Category.Drinks
     // a list of several things is a shopping list
     items >= 3 -> Category.Grocery
     else -> null

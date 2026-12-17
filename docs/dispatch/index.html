@@ -115,8 +115,8 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   $("app").hidden = false;
 
   // one button per kind of stop, each a different place to go
-  const quick = [["🛒","Groceries","grocery"],["🍕","Dinner","food"],["☕","Coffee","coffee"],["🍦","Treat","food"],["💊","Pharmacy","pharmacy"],["⛽","Gas","gas"],["🏧","Cash","atm"]];
-  const icons = { grocery:"🛒", pharmacy:"💊", coffee:"☕", gas:"⛽", food:"🍕", charging:"🔌", atm:"🏧" };
+  const quick = [["🛒","Groceries","grocery"],["🍕","Dinner","food"],["☕","Coffee","coffee"],["🍦","Treat","food"],["💊","Pharmacy","pharmacy"],["⛽","Gas","gas"],["🍷","Drinks","drinks"]];
+  const icons = { grocery:"🛒", pharmacy:"💊", coffee:"☕", gas:"⛽", food:"🍕", charging:"🔌", atm:"🏧", drinks:"🍷" };
   const whens = ["Now", "On the way home", "Today"];
   const label = { wait:"Sending…", sent:"Sent", on:"On it", done:"Done ✓" };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));

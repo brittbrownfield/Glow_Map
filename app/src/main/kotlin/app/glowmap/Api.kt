@@ -152,6 +152,7 @@ enum class Category(val label: String, val filter: String, val fallbackName: Str
   Coffee("Coffee", "[\"amenity\"=\"cafe\"]", "Coffee", 0xFFE8A06B),
   Grocery("Grocery", "[\"shop\"~\"^(supermarket|grocery)$\"]", "Grocery store", 0xFF4FD1FF),
   Pharmacy("Pharmacy", "[\"amenity\"=\"pharmacy\"]", "Pharmacy", 0xFF7CF29A),
+  Drinks("Drinks", "[\"shop\"~\"^(alcohol|wine|beverages)$\"]", "Liquor store", 0xFFB48CFF),
   Parking("Parking", "[\"amenity\"=\"parking\"]", "Parking", 0xFF7C9CFF),
   Atm("ATM", "[\"amenity\"=\"atm\"]", "ATM", 0xFFC9B6FF),
 }
@@ -515,6 +516,7 @@ private fun Place.businessHint() =
     Category.Gas -> "gas station chain"
     Category.Pharmacy -> "pharmacy chain"
     Category.Atm -> "bank"
+    Category.Drinks -> "liquor store chain"
     else -> "company"
   }
 

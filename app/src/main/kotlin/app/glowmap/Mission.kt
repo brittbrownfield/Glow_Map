@@ -18,6 +18,7 @@ fun Category.icon(): Int =
     Category.Pharmacy -> R.drawable.ic_local_pharmacy
     Category.Parking -> R.drawable.ic_local_parking
     Category.Atm -> R.drawable.ic_local_atm
+    Category.Drinks -> R.drawable.ic_local_bar
   }
 
 /** The category a place belongs to, from its kind or, failing that, its description. */
@@ -29,6 +30,8 @@ fun Place.category(): Category? {
     "charging" in text -> Category.Charging
     "restaurant" in text || "fast food" in text || "fast_food" in text || "food court" in text -> Category.Food
     "cafe" in text || "coffee" in text -> Category.Coffee
+    // before groceries: the map files liquor stores next to them
+    "alcohol" in text || "liquor" in text || "wine" in text || "spirits" in text -> Category.Drinks
     "supermarket" in text || "grocery" in text || "convenience" in text -> Category.Grocery
     "pharmacy" in text || "chemist" in text -> Category.Pharmacy
     "parking" in text -> Category.Parking
@@ -95,6 +98,13 @@ private val lines =
         "Find a spot. Parallel park like everyone's watching. They are.",
         "Stash the ride. Remember where you left it this time.",
         "Claim a spot. Defend it with your life.",
+      ),
+    Category.Drinks to
+      listOf(
+        "Pick up the good stuff for later. Later, as in parked at home.",
+        "Grab a bottle for tonight. Let the cashier admire your taste.",
+        "Restock the bar. Bonus points for the fancy label.",
+        "Acquire refreshments. Celebrate once you're home safe.",
       ),
     Category.Atm to
       listOf(

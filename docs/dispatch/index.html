@@ -46,7 +46,7 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
 .ic{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:#20233a;flex:none}
 .side{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
 .st{font:400 20px "Bebas Neue",Impact,sans-serif;padding:4px 10px;border-radius:8px;white-space:nowrap}
-.st.sent{color:var(--mute);background:#20233a}.st.on{color:#1a1200;background:var(--amber)}.st.done{color:#062016;background:var(--green)}
+.st.sent{color:var(--mute);background:#20233a}.st.wait{color:#ffd166;background:#3a2f12}.st.on{color:#1a1200;background:var(--amber)}.st.done{color:#062016;background:var(--green)}
 .x{background:none;border:0;color:var(--mute);font:500 13px Inter,sans-serif;text-decoration:underline;cursor:pointer;padding:4px}
 .empty{color:var(--mute);font-size:15px}
 .note{color:var(--mute);font-size:13px;margin-top:30px}
@@ -112,7 +112,7 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   const quick = [["🥛","Milk","grocery"],["🛒","Groceries","grocery"],["💊","Pharmacy","pharmacy"],["☕","Coffee","coffee"],["⛽","Gas","gas"],["🍕","Dinner","food"]];
   const icons = { grocery:"🛒", pharmacy:"💊", coffee:"☕", gas:"⛽", food:"🍕", charging:"🔌", atm:"🏧" };
   const whens = ["Now", "On the way home", "Today"];
-  const label = { sent:"Sent", on:"On it", done:"Done ✓" };
+  const label = { wait:"Sending…", sent:"Sent", on:"On it", done:"Done ✓" };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   let when = "On the way home", kind = "";
 
@@ -150,15 +150,31 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
   }
   function toast(text, bad) {
     const t = $("toast"); t.textContent = text; t.classList.toggle("bad", !!bad);
-    clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.textContent = ""; }, 5000);
+    clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.textContent = ""; }, bad ? 12000 : 5000);
   }
   function online(ok) {
     $("dot").className = "dot " + (ok ? "ok" : "bad");
     $("conn").textContent = ok ? "Connected to your Glow Map driver" : "Can't reach the relay, retrying…";
   }
+  // says why a send failed, in words, with the relay's code for troubleshooting
   async function post(obj) {
-    const r = await fetch(RELAY + key, { method: "POST", body: JSON.stringify(obj) });
-    if (!r.ok) throw new Error("relay " + r.status);
+    let r;
+    try { r = await fetch(RELAY + key, { method: "POST", body: JSON.stringify(obj) }); }
+    catch { throw new Error("Can't reach the message relay from this network. Try switching between Wi-Fi and mobile data."); }
+    if (r.ok) return;
+    let why = "";
+    try { why = (await r.json()).error || ""; } catch {}
+    const wait = Number(r.headers.get("Retry-After")) || 0;
+    if (r.status === 429) throw new Error("The free message relay is limiting this network right now" + (wait ? `, for about ${Math.ceil(wait / 60)} min` : "") + ". It'll keep trying. (code 429)");
+    if (r.status >= 500) throw new Error(`The message relay is having trouble. It'll keep trying. (code ${r.status})`);
+    throw new Error(`The message relay said no${why ? ": " + why : ""}. (code ${r.status})`);
+  }
+  // missions that couldn't go out yet wait on this phone and go out on their own
+  async function flush() {
+    for (const m of missions.filter(x => x.st === "wait" && x.msg)) {
+      try { await post(m.msg); m.st = "sent"; delete m.msg; save(); render(); toast("Sent! It'll pop up on their phone."); }
+      catch { return; }
+    }
   }
 
   $("quick").addEventListener("click", e => {
@@ -185,27 +201,33 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
     if (!text) { $("need").focus(); return; }
     const m = { t: "mission", id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text, when, kind, from: $("name").value.trim().slice(0, 40), at: Date.now() };
     $("send").disabled = true;
+    const entry = { id: m.id, text, when, kind, from: m.from, at: m.at, st: "sent" };
     try {
       await post(m);
-      missions.unshift({ id: m.id, text, when, kind, from: m.from, at: m.at, st: "sent" }); save(); render();
-      $("need").value = ""; kind = ""; tapped.clear(); chips();
       toast("Sent! It'll pop up on their phone.");
-    } catch {
-      toast("Couldn't send. Check your internet and try again.", true);
-    } finally { $("send").disabled = false; }
+    } catch (err) {
+      entry.st = "wait"; entry.msg = m;
+      toast(err.message, true);
+    } finally {
+      missions.unshift(entry); save(); render();
+      $("need").value = ""; kind = ""; tapped.clear(); chips();
+      $("send").disabled = false;
+    }
   });
   $("list").addEventListener("click", async e => {
     const c = e.target.closest("[data-cancel]"), d = e.target.closest("[data-clear]");
     if (d) { hide(d.dataset.clear); missions = missions.filter(m => m.id !== d.dataset.clear); save(); render(); return; }
     if (!c) return;
     const id = c.dataset.cancel;
-    try { await post({ t: "cancel", id }); } catch { toast("Couldn't cancel, try again.", true); return; }
+    const waiting = missions.find(m => m.id === id && m.st === "wait");
+    if (!waiting) { try { await post({ t: "cancel", id }); } catch (err) { toast(err.message, true); return; } }
     hide(id); missions = missions.filter(m => m.id !== id); save(); render();
   });
 
   // the channel holds the last 12 hours: new statuses from the driver, and missions sent from other phones
-  const rank = { sent: 0, on: 1, done: 2 };
+  const rank = { wait: -1, sent: 0, on: 1, done: 2 };
   async function poll() {
+    await flush();
     try {
       const r = await fetch(RELAY + key + "/json?poll=1&since=all");
       if (!r.ok) throw new Error();
@@ -217,6 +239,9 @@ input:focus,textarea:focus,button:focus-visible{outline:3px solid var(--pink);ou
         let m = missions.find(x => x.id === msg.id);
         if (msg.t === "mission" && !m && !hidden.has(msg.id) && typeof msg.text === "string") {
           missions.push({ id: msg.id, text: msg.text.slice(0, 140), when: String(msg.when || "").slice(0, 40), kind: String(msg.kind || ""), from: String(msg.from || ""), at: Number(msg.at) || ev.time * 1000, st: "sent" });
+        } else if (msg.t === "mission" && m && m.st === "wait") {
+          // it went out after all
+          m.st = "sent"; delete m.msg;
         } else if (msg.t === "status" && m && rank[msg.st] > rank[m.st]) {
           m.st = msg.st;
         } else if (msg.t === "cancel") cancelled.add(msg.id);

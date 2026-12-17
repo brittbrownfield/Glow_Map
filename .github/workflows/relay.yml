@@ -32,6 +32,8 @@ jobs:
             check=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify")
           fi
           echo "token length ${#CLOUDFLARE_API_TOKEN}, account id length ${#CLOUDFLARE_ACCOUNT_ID}"
+          # the shape of the token, not the token: its kind of prefix and which kinds of characters it has
+          echo "token shape: prefix=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | grep -o '^[a-z]*_' || echo none) other-chars=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d 'A-Za-z0-9_-' | wc -c)"
           echo "token check: $(echo "$check" | jq -c '{success, status: .result.status, errors}')"
           if [ "$(echo "$check" | jq -r '.success')" != "true" ]; then
             echo "::error::Cloudflare didn't accept the CLOUDFLARE_API_TOKEN secret. Copy the token again (the long value shown once after Create Token) and update the secret."

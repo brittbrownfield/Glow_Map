@@ -16,7 +16,11 @@ import androidx.car.app.SurfaceContainer
 import androidx.compose.runtime.snapshotFlow
 import app.glowmap.AppState
 import app.glowmap.glowStyleJson
+import app.glowmap.incidentsJson
+import app.glowmap.jamsJson
 import app.glowmap.lineJson
+import app.glowmap.pinFilter
+import app.glowmap.placesJson
 import app.glowmap.pointJson
 import app.glowmap.withPins
 import app.glowmap.routeColor
@@ -32,6 +36,10 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 
 /**
@@ -76,7 +84,7 @@ class CarMapRenderer(
     val context = shown.context
     val options = MapLibreMapOptions.createFromAttributes(context).textureMode(true)
     val view = MapView(context, options)
-    val marker = CarPuck(context)
+    val marker = CarPuck(context).apply { visibility = View.INVISIBLE }
     val size = (64 * context.resources.displayMetrics.density).toInt()
     val frame =
       FrameLayout(context).apply {
@@ -111,6 +119,9 @@ class CarMapRenderer(
             style = it
             puck?.setColor(android.graphics.Color.parseColor(routeColor(theme)))
             showRoute()
+            showIncidents()
+            showPlaces()
+            applyDrivingFilter()
           }
         }
     }
@@ -118,7 +129,16 @@ class CarMapRenderer(
       snapshotFlow { Triple(state.route, state.routeLine, state.destination) }.collect { showRoute() }
     }
     jobs += scope.launch {
-      snapshotFlow { Triple(state.location, state.heading, state.navigating) }.collect { follow() }
+      snapshotFlow { state.incidents }.collect { showIncidents() }
+    }
+    jobs += scope.launch {
+      snapshotFlow { state.mapPlaces }.collect { showPlaces() }
+    }
+    jobs += scope.launch {
+      snapshotFlow { state.navigating }.collect { applyDrivingFilter() }
+    }
+    jobs += scope.launch {
+      snapshotFlow { listOf(state.location, state.carFix, state.heading, state.navigating) }.collect { follow() }
     }
   }
 
@@ -126,7 +146,36 @@ class CarMapRenderer(
     val s = style ?: return
     val line = state.routeLine ?: state.route?.points.orEmpty()
     s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(lineJson(line))
+    s.getSourceAs<GeoJsonSource>("jams")?.setGeoJson(jamsJson(state.route))
     s.getSourceAs<GeoJsonSource>("dest")?.setGeoJson(pointJson(state.destination.takeIf { state.route != null }))
+  }
+
+  private fun showIncidents() {
+    style?.getSourceAs<GeoJsonSource>("incidents")?.setGeoJson(incidentsJson(state.incidents))
+  }
+
+  private fun showPlaces() {
+    style?.getSourceAs<GeoJsonSource>("places")?.setGeoJson(placesJson(state.mapPlaces))
+  }
+
+  // while driving, show only stops useful on the road (gas, EV, food, coffee) like the phone map
+  private fun applyDrivingFilter() {
+    val s = style ?: return
+    val nav = state.navigating
+    val hidden = if (nav) Property.NONE else Property.VISIBLE
+    listOf("poi-glow", "poi-dot", "poi-label").forEach {
+      s.getLayer(it)?.setProperties(PropertyFactory.visibility(hidden))
+    }
+    (s.getLayer("poi-pin") as? SymbolLayer)?.setFilter(
+      Expression.raw(
+        if (nav) """["all",["has","name"],["any",["match",["get","class"],["fuel","fast_food","restaurant","cafe"],true,false],["==",["get","subclass"],"charging_station"]]]"""
+        else """["all",["has","name"],${pinFilter()}]"""
+      )
+    )
+    (s.getLayer("place-pin") as? SymbolLayer)?.setFilter(
+      if (nav) Expression.raw("""["match",["get","pin"],["pin-gas","pin-ev","pin-food","pin-coffee"],true,false]""")
+      else Expression.literal(true)
+    )
   }
 
   // the turn card covers the left of the screen, so the car sits low in the part that's left
@@ -141,17 +190,25 @@ class CarMapRenderer(
     )
   }
 
+  private fun carLatLng(): LatLng? {
+    val fix = state.carFix
+    if (fix != null) return LatLng(fix.lat, fix.lon)
+    val here = state.location ?: return null
+    return LatLng(here.latitude, here.longitude)
+  }
+
   private fun follow() {
     val m = map ?: return
-    val here = state.location ?: return
+    val spot = carLatLng() ?: return
     val nav = state.navigating
+    val brg = state.carFix?.bearing ?: state.heading
     val p = padding()
     val position =
       CameraPosition.Builder()
-        .target(LatLng(here.latitude, here.longitude))
+        .target(spot)
         .zoom(if (nav) 16.5 else 15.0)
         .tilt(if (nav) 60.0 else 40.0)
-        .bearing(if (nav) state.heading else m.cameraPosition.bearing)
+        .bearing(if (nav) brg else m.cameraPosition.bearing)
         .padding(p[0], p[1], p[2], p[3])
         .build()
     m.easeCamera(CameraUpdateFactory.newCameraPosition(position), 900)
@@ -161,11 +218,17 @@ class CarMapRenderer(
   private fun placePuck() {
     val m = map ?: return
     val marker = puck ?: return
-    val here = state.location ?: return
-    val point = m.projection.toScreenLocation(LatLng(here.latitude, here.longitude))
+    val spot = carLatLng()
+    if (spot == null) {
+      marker.visibility = View.INVISIBLE
+      return
+    }
+    val point = m.projection.toScreenLocation(spot)
+    val brg = state.carFix?.bearing ?: state.heading
     marker.x = point.x - marker.width / 2F
     marker.y = point.y - marker.height / 2F
-    marker.rotation = (state.heading - m.cameraPosition.bearing).toFloat()
+    marker.rotation = (brg - m.cameraPosition.bearing).toFloat()
+    marker.visibility = View.VISIBLE
   }
 
   override fun onVisibleAreaChanged(visibleArea: Rect) {
@@ -200,6 +263,7 @@ class CarMapRenderer(
 private class CarPuck(context: Context) : View(context) {
 
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val arrow = Path()
   private var glow = android.graphics.Color.parseColor("#FF3FD0")
 
   fun setColor(color: Int) {
@@ -221,14 +285,12 @@ private class CarPuck(context: Context) : View(context) {
     paint.color = android.graphics.Color.WHITE
     canvas.drawCircle(cx, cy, r * 0.72F, paint)
     paint.style = Paint.Style.FILL
-    val arrow =
-      Path().apply {
-        moveTo(cx, cy - r * 0.42F)
-        lineTo(cx + r * 0.3F, cy + r * 0.32F)
-        lineTo(cx, cy + r * 0.16F)
-        lineTo(cx - r * 0.3F, cy + r * 0.32F)
-        close()
-      }
+    arrow.reset()
+    arrow.moveTo(cx, cy - r * 0.42F)
+    arrow.lineTo(cx + r * 0.3F, cy + r * 0.32F)
+    arrow.lineTo(cx, cy + r * 0.16F)
+    arrow.lineTo(cx - r * 0.3F, cy + r * 0.32F)
+    arrow.close()
     canvas.drawPath(arrow, paint)
   }
 }

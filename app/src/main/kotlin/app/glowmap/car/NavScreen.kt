@@ -15,10 +15,12 @@ import androidx.car.app.model.Distance
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.NavigationManager
 import androidx.car.app.navigation.NavigationManagerCallback
+import androidx.car.app.navigation.model.Destination
 import androidx.car.app.navigation.model.Maneuver
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.TravelEstimate
+import androidx.car.app.navigation.model.Trip
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.Lifecycle
@@ -76,7 +78,7 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
     }
   }
 
-  // Android Auto shows its own controls while an app guides
+  // Android Auto shows its own controls and instrument-cluster turns while an app guides
   private fun syncNavigation() {
     if (state.navigating && !navigationStarted) {
       navigationManager.navigationStarted()
@@ -84,8 +86,49 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
     } else if (!state.navigating && navigationStarted) {
       navigationManager.navigationEnded()
       navigationStarted = false
+      return
+    }
+    val guidance = state.guidance
+    if (navigationStarted && state.navigating && guidance != null) {
+      val now = ZonedDateTime.now()
+      val totalSeconds = guidance.remainingSeconds.toLong().coerceAtLeast(0L)
+      val stepSeconds =
+        ((guidance.toStep / guidance.remaining.coerceAtLeast(1.0)) * totalSeconds)
+          .toLong()
+          .coerceIn(0L, totalSeconds)
+      val destEstimate =
+        TravelEstimate.Builder(carDistance(guidance.remaining), now.plusSeconds(totalSeconds))
+          .setRemainingTimeSeconds(totalSeconds)
+          .build()
+      val stepEstimate =
+        TravelEstimate.Builder(carDistance(guidance.toStep), now.plusSeconds(stepSeconds))
+          .setRemainingTimeSeconds(stepSeconds)
+          .build()
+      val place = state.destination
+      val destination =
+        Destination.Builder()
+          .setName(place?.name?.takeIf { it.isNotBlank() } ?: "Destination")
+          .apply { if (!place?.detail.isNullOrBlank()) setAddress(place!!.detail) }
+          .build()
+      val trip =
+        Trip.Builder()
+          .addDestination(destination, destEstimate)
+          .addStep(carStep(guidance.step), stepEstimate)
+          .apply { if (guidance.step.name.isNotBlank()) setCurrentRoad(guidance.step.name) }
+          .build()
+      runCatching { navigationManager.updateTrip(trip) }
     }
   }
+
+  private fun carStep(step: Step): androidx.car.app.navigation.model.Step =
+    androidx.car.app.navigation.model.Step.Builder(instruction(step))
+      .setManeuver(
+        Maneuver.Builder(maneuverType(step))
+          .setIcon(arrowIcon(turnAngle(step)))
+          .build()
+      )
+      .apply { if (step.name.isNotBlank()) setRoad(step.name) }
+      .build()
 
   override fun onGetTemplate(): Template {
     val template = NavigationTemplate.Builder()
@@ -93,18 +136,10 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
     val guidance = state.guidance
     when {
       state.navigating && guidance != null -> {
-        val step =
-          androidx.car.app.navigation.model.Step.Builder(instruction(guidance.step))
-            .setManeuver(
-              Maneuver.Builder(maneuverType(guidance.step))
-                .setIcon(arrowIcon(turnAngle(guidance.step)))
-                .build()
-            )
-            .build()
         template.setNavigationInfo(
-          RoutingInfo.Builder().setCurrentStep(step, carDistance(guidance.toStep)).build()
+          RoutingInfo.Builder().setCurrentStep(carStep(guidance.step), carDistance(guidance.toStep)).build()
         )
-        val seconds = guidance.remainingSeconds.toLong()
+        val seconds = guidance.remainingSeconds.toLong().coerceAtLeast(0L)
         template.setDestinationTravelEstimate(
           TravelEstimate.Builder(carDistance(guidance.remaining), ZonedDateTime.now().plusSeconds(seconds))
             .setRemainingTimeSeconds(seconds)
@@ -149,6 +184,8 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
     when {
       step.type == "arrive" -> Maneuver.TYPE_DESTINATION
       step.type == "depart" -> Maneuver.TYPE_DEPART
+      step.type == "fork" && step.modifier.contains("left") -> Maneuver.TYPE_KEEP_LEFT
+      step.type == "fork" && step.modifier.contains("right") -> Maneuver.TYPE_KEEP_RIGHT
       step.modifier == "uturn" -> Maneuver.TYPE_U_TURN_LEFT
       step.modifier == "sharp left" -> Maneuver.TYPE_TURN_SHARP_LEFT
       step.modifier == "left" -> Maneuver.TYPE_TURN_NORMAL_LEFT

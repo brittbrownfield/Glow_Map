@@ -117,6 +117,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.cos
@@ -154,9 +157,25 @@ private fun Modifier.glass(shape: RoundedCornerShape = RoundedCornerShape(22.dp)
 @Composable
 fun GlowApp(state: AppState) {
   val context = LocalView.current.context
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   var map by remember { mutableStateOf<MapLibreMap?>(null) }
   var bearing by remember { mutableDoubleStateOf(0.0) }
   var menuOpen by remember { mutableStateOf(false) }
+
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_START -> state.setSurfaceActive("phone", true)
+        Lifecycle.Event.ON_STOP -> state.setSurfaceActive("phone", false)
+        else -> Unit
+      }
+    }
+    lifecycle.addObserver(observer)
+    onDispose {
+      lifecycle.removeObserver(observer)
+      state.setSurfaceActive("phone", false)
+    }
+  }
 
   val permissions =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->

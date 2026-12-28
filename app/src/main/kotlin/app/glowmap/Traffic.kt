@@ -507,9 +507,18 @@ private fun openingHours(json: JSONObject?): Pair<String?, Boolean?> {
   return "Closed · opens $day${say(next.first)}" to false
 }
 
+// keeps recently viewed place thumbnails and fullscreen photos instant without re-downloading
+private val photoCache =
+  object : android.util.LruCache<String, android.graphics.Bitmap>(16 * 1024) {
+    override fun sizeOf(key: String, value: android.graphics.Bitmap): Int =
+      (value.allocationByteCount / 1024).coerceAtLeast(1)
+  }
+
 /** A photo (TomTom or Wikimedia), as an image the app can draw. */
-suspend fun loadPhoto(url: String): android.graphics.Bitmap? =
-  withContext(Dispatchers.IO) {
+suspend fun loadPhoto(url: String): android.graphics.Bitmap? {
+  photoCache.get(url)?.takeIf { !it.isRecycled }?.let { return it }
+  return withContext(Dispatchers.IO) {
+    photoCache.get(url)?.takeIf { !it.isRecycled }?.let { return@withContext it }
     runCatching {
       val connection = URL(url).openConnection() as HttpURLConnection
       // Wikimedia turns away requests that don't say who's asking
@@ -521,13 +530,16 @@ suspend fun loadPhoto(url: String): android.graphics.Bitmap? =
         else {
           val whole = connection.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
           val across = url.substringAfter("#pano=", "").toDoubleOrNull()
-          if (whole == null || across == null) whole else panoSlice(whole, across)
+          val result = if (whole == null || across == null) whole else panoSlice(whole, across)
+          if (result != null && !result.isRecycled) photoCache.put(url, result)
+          result
         }
       } finally {
         connection.disconnect()
       }
     }.getOrNull()
   }
+}
 
 /**
  * The part of a 360° photo facing one way: a 60° slice centred at [across] (0 to 1 along the

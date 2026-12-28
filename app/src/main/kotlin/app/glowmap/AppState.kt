@@ -18,6 +18,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -484,19 +486,24 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     searchJob = scope.launch { runSearch(text, quiet = false) }
   }
 
-  private suspend fun runSearch(text: String, quiet: Boolean) {
-    searching = true
-    try {
-      // extra words like "downtown" can hide a match, so fewer words get a try
-      var words = text.split(Regex("\\s+"))
-      addressNote = null
-      searchProblem = null
+  private class SearchOutcome(
+    val places: List<Place>,
+    val addressNote: String? = null,
+    val searchProblem: String? = null,
+  )
+
+  /** Runs address, business-directory, and open-map search concurrently and merges the results. */
+  private suspend fun executeSearch(text: String): SearchOutcome = coroutineScope {
+    val lat = location?.latitude
+    val lon = location?.longitude
+    val isAddr = looksLikeAddress(text)
+
+    val addressDeferred = async {
       val problems = mutableListOf<String>()
-      // TomTom's address search first: it knows house numbers across the US, in any town
       var addresses =
-        if (hasTraffic && looksLikeAddress(text)) {
+        if (hasTraffic && isAddr) {
           try {
-            tomtomGeocode(text, location?.latitude, location?.longitude).filter { it.name.firstOrNull()?.isDigit() == true }
+            tomtomGeocode(text, lat, lon).filter { it.name.firstOrNull()?.isDigit() == true }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
@@ -506,7 +513,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         } else {
           emptyList()
         }
-      if (addresses.isEmpty()) {
+      if (addresses.isEmpty() && isAddr) {
         addresses =
           try {
             searchAddress(text, town())
@@ -517,53 +524,92 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
             emptyList()
           }
       }
-      if (problems.isNotEmpty() && addresses.isEmpty()) {
-        addressNote = "The address lookup didn't answer (${problems.joinToString("; ")})."
+      addresses to problems
+    }
+
+    val directoryDeferred = async {
+      if (hasTraffic) {
+        try {
+          tomtomSearch(text, lat, lon) to null
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          emptyList<Place>() to "Business search didn't answer (${e.message ?: e.javaClass.simpleName})."
+        }
+      } else {
+        emptyList<Place>() to null
       }
-      if (looksLikeAddress(text) && addresses.isEmpty() && addressNote == null) {
-        addressNote =
-          "No exact match for that house number" + (townCache?.let { " around ${it.city}, ${it.state} ${it.zip}" } ?: "") +
-            ". Try adding the city and ZIP, like \"$text, ${townCache?.city?.ifBlank { null } ?: "City"} ${townCache?.zip?.ifBlank { null } ?: "75000"}\"."
+    }
+
+    val openDeferred = async {
+      try {
+        searchPlaces(text, lat, lon)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        emptyList()
       }
-      val directory =
-        if (hasTraffic) {
-          try {
-            tomtomSearch(text, location?.latitude, location?.longitude)
-          } catch (e: CancellationException) {
-            throw e
-          } catch (e: Exception) {
-            searchProblem = "Business search didn't answer (${e.message ?: e.javaClass.simpleName})."
-            emptyList()
+    }
+
+    val (addresses, problems) = addressDeferred.await()
+    val (directory, dirProblem) = directoryDeferred.await()
+    val open = openDeferred.await()
+
+    var note: String? = null
+    if (problems.isNotEmpty() && addresses.isEmpty()) {
+      note = "The address lookup didn't answer (${problems.joinToString("; ")})."
+    }
+    if (isAddr && addresses.isEmpty() && note == null) {
+      note =
+        "No exact match for that house number" + (townCache?.let { " around ${it.city}, ${it.state} ${it.zip}" } ?: "") +
+          ". Try adding the city and ZIP, like \"$text, ${townCache?.city?.ifBlank { null } ?: "City"} ${townCache?.zip?.ifBlank { null } ?: "75000"}\"."
+    }
+
+    // the business directory first; the open map fills in, without repeats
+    val places =
+      (directory + open).fold(mutableListOf<Place>()) { kept, place ->
+        if (kept.none { it.name.equals(place.name, true) && distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) < 150 }) kept += place
+        kept
+      }
+    var found =
+      if (addresses.isEmpty()) {
+        places
+      } else {
+        // with the exact house found, the bare street and other houses with that number are noise
+        val streets = addresses.map { streetKey(it.name) }.toSet()
+        val number = text.trim().takeWhile { it.isDigit() }
+        addresses +
+          places.filterNot { place ->
+            streetKey(place.name) in streets || place.name.trim().startsWith("$number ")
           }
-        } else {
-          emptyList()
-        }
-      val open = runCatching { searchPlaces(text, location?.latitude, location?.longitude) }.getOrDefault(emptyList())
-      // the business directory first; the open map fills in, without repeats
-      val places =
-        (directory + open).fold(mutableListOf<Place>()) { kept, place ->
-          if (kept.none { it.name.equals(place.name, true) && distance(doubleArrayOf(it.lon, it.lat), doubleArrayOf(place.lon, place.lat)) < 150 }) kept += place
-          kept
-        }
-      var found =
-        if (addresses.isEmpty()) {
-          places
-        } else {
-          // with the exact house found, the bare street and other houses with that number are noise
-          val streets = addresses.map { streetKey(it.name) }.toSet()
-          val number = text.trim().takeWhile { it.isDigit() }
-          addresses +
-            places.filterNot { place ->
-              streetKey(place.name) in streets || place.name.trim().startsWith("$number ")
-            }
-        }
-      while (found.isEmpty() && words.size > 1) {
-        words = words.dropLast(1)
-        found = searchPlaces(words.joinToString(" "), location?.latitude, location?.longitude)
       }
-      results = found
-      noResults = found.isEmpty()
-      if (found.isEmpty() && addressNote == null) addressNote = searchProblem
+    // extra words like "downtown" can hide a match, so fewer words get a try
+    var words = text.split(Regex("\\s+"))
+    while (found.isEmpty() && words.size > 1) {
+      words = words.dropLast(1)
+      found = searchPlaces(words.joinToString(" "), lat, lon)
+    }
+    SearchOutcome(found, note, dirProblem)
+  }
+
+  /** Fast parallel place search without mutating the phone search bar state (used by Android Auto). */
+  suspend fun findPlaces(text: String): List<Place> {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return executeSearch(trimmed).places
+  }
+
+  private suspend fun runSearch(text: String, quiet: Boolean) {
+    searching = true
+    try {
+      addressNote = null
+      searchProblem = null
+      val outcome = executeSearch(text)
+      addressNote = outcome.addressNote
+      searchProblem = outcome.searchProblem
+      results = outcome.places
+      noResults = outcome.places.isEmpty()
+      if (outcome.places.isEmpty() && addressNote == null) addressNote = searchProblem
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

@@ -21,6 +21,8 @@ import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.TravelEstimate
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import app.glowmap.AppState
 import app.glowmap.Favorite
@@ -42,6 +44,15 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
   private val icons = mutableMapOf<Int, CarIcon>()
 
   init {
+    lifecycle.addObserver(
+      LifecycleEventObserver { _, event ->
+        when (event) {
+          Lifecycle.Event.ON_START -> state.setSurfaceActive("car", true)
+          Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> state.setSurfaceActive("car", false)
+          else -> Unit
+        }
+      }
+    )
     carContext.getCarService(AppManager::class.java).setSurfaceCallback(renderer)
     navigationManager.setNavigationManagerCallback(
       object : NavigationManagerCallback {

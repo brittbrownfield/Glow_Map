@@ -386,8 +386,13 @@ fun GlowMapLayer(
         lat += (goal[1] - lat) * k
       }
       bearing = (bearing + turn(bearing, goalBearing) * ease(3.0) + 360) % 360
-      carShown = LatLng(lat, lon)
-      carBearing = bearing
+      val prevCar = carShown
+      if (prevCar == null || abs(prevCar.latitude - lat) > 1e-7 || abs(prevCar.longitude - lon) > 1e-7) {
+        carShown = LatLng(lat, lon)
+      }
+      if (abs(turn(carBearing, bearing)) > 0.05) {
+        carBearing = bearing
+      }
 
       val following = state.following
       if (!following) {

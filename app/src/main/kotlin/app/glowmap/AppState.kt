@@ -187,13 +187,66 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   private var lastReroute = 0L
   private val spoken = mutableSetOf<String>()
   private var themeJob: Job? = null
+  private var dispatchJob: Job? = null
+  private var lastBackupPoll = 0L
   private var locationStarted = false
+  private var locationWanted = false
+  private val activeSurfaces = mutableSetOf<String>()
   private var searchJob: Job? = null
+  private var routeJob: Job? = null
+  private var fasterJob: Job? = null
+  private var dropPinJob: Job? = null
   private var tts: TextToSpeech? = null
   private var ttsReady = false
 
   private val locationManager = context.getSystemService(LocationManager::class.java)
   private val listener = LocationListener { onLocation(it) }
+
+  private val keepAlive: Boolean
+    get() = activeSurfaces.isNotEmpty() || navigating
+
+  /** Marks a UI surface ("phone" or "car") visible so GPS and live polling pause when backgrounded. */
+  fun setSurfaceActive(surface: String, active: Boolean) {
+    val changed = if (active) activeSurfaces.add(surface) else activeSurfaces.remove(surface)
+    if (changed) updatePowerState(resumed = active)
+  }
+
+  private fun updatePowerState(resumed: Boolean = false) {
+    if (keepAlive) {
+      if (locationWanted && !locationStarted) registerLocationUpdates()
+      if (themeJob?.isActive != true) {
+        themeJob = scope.launch {
+          while (isActive) {
+            updateTheme()
+            delay(60_000)
+          }
+        }
+      } else if (resumed) {
+        updateTheme()
+      }
+      if (dispatchKey != null && dispatchJob?.isActive != true) {
+        dispatchJob = scope.launch {
+          while (isActive) {
+            val now = System.currentTimeMillis()
+            val checkBackup = now - lastBackupPoll >= 120_000L
+            if (checkBackup) lastBackupPoll = now
+            pullDispatch(includeBackup = checkBackup)
+            delay(20_000)
+          }
+        }
+      } else if (resumed && dispatchKey != null) {
+        checkDispatch()
+      }
+    } else {
+      pauseLocation()
+      dispatchJob?.cancel()
+      dispatchJob = null
+      themeJob?.cancel()
+      themeJob = null
+      limitJob?.cancel()
+      placesJob?.cancel()
+    }
+  }
 
   // ---- side missions sent from home, see Dispatch.kt ----
 
@@ -212,6 +265,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         dispatchKey = it
         prefs.edit().putString("dispatch_key", it).commit()
         scheduleDispatchChecks(context)
+        updatePowerState()
       }
       return "$DISPATCH_PAGE#k=$key"
     }
@@ -226,12 +280,16 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   /** Looks for new missions now, instead of waiting for the next check. */
   fun checkDispatch() {
-    scope.launch { pullDispatch() }
+    if (dispatchKey == null) return
+    scope.launch {
+      lastBackupPoll = System.currentTimeMillis()
+      pullDispatch(includeBackup = true)
+    }
   }
 
-  private suspend fun pullDispatch() {
+  private suspend fun pullDispatch(includeBackup: Boolean = true) {
     if (dispatchKey == null) return
-    val fresh = syncDispatch(context)
+    val fresh = syncDispatch(context, includeBackup = includeBackup)
     sideMissions = storedSideMissions()
     fresh.firstOrNull()?.let {
       val from = if (it.from.isBlank()) "" else " from ${it.from}"
@@ -264,27 +322,20 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   init {
-    // new missions are looked for every 20 seconds while the app is running, and about every
-    // 15 minutes in the background
+    // new missions are looked for every 20 seconds while active, and about every 15 minutes
+    // in the background via WorkManager
     if (dispatchKey != null) scheduleDispatchChecks(context)
-    scope.launch {
-      while (isActive) {
-        pullDispatch()
-        delay(20_000)
-      }
-    }
     loadGlowColors()
     startVoice()
-    themeJob = scope.launch {
-      while (isActive) {
-        updateTheme()
-        delay(60_000)
-      }
-    }
+  }
+
+  fun startLocation() {
+    locationWanted = true
+    if (keepAlive) registerLocationUpdates()
   }
 
   @SuppressLint("MissingPermission")
-  fun startLocation() {
+  private fun registerLocationUpdates() {
     val manager = locationManager ?: return
     if (locationStarted) return
     // the phone's fused location blends GPS with its motion sensors: steadier than raw GPS, and
@@ -316,6 +367,12 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
         manager.requestLocationUpdates(provider, 1000L, 0F, listener, Looper.getMainLooper())
       }
     }
+  }
+
+  private fun pauseLocation() {
+    if (!locationStarted) return
+    runCatching { locationManager?.removeUpdates(listener) }
+    locationStarted = false
   }
 
   fun chooseTheme(choice: ThemeChoice) {
@@ -703,9 +760,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     selected = place
     selectedRoute = null
     selectJob?.cancel()
+    dropPinJob?.cancel()
     val here = location ?: return
     selectJob = scope.launch {
-      selectedRoute = runCatching { routeTo(here, place) }.getOrNull()
+      val found =
+        try {
+          routeTo(here, place)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          null
+        }
+      if (selected?.lat == place.lat && selected?.lon == place.lon) selectedRoute = found
     }
   }
 
@@ -713,8 +779,15 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   fun dropPin(lat: Double, lon: Double) {
     select(Place("Dropped pin", "Finding the address…", lat, lon, "address"))
     if (!hasTraffic) return
-    scope.launch {
-      val found = runCatching { tomtomReverse(lat, lon)?.first }.getOrNull()
+    dropPinJob = scope.launch {
+      val found =
+        try {
+          tomtomReverse(lat, lon)?.first
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          null
+        }
       if (selected?.lat == lat && selected?.lon == lon) {
         selected = found ?: Place("Dropped pin", "", lat, lon, "address")
       }
@@ -723,6 +796,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   fun clearSelection() {
     selectJob?.cancel()
+    dropPinJob?.cancel()
     selected = null
     selectedRoute = null
   }
@@ -768,21 +842,32 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       clearSelection()
       return
     }
+    if (navigating) stop()
     if (destination == null) followBeforePreview = following
     val ready = selectedRoute.takeIf { selected == place }
     clearSelection()
+    routeJob?.cancel()
+    fasterJob?.cancel()
+    route = null
+    routeLine = null
+    track = null
     results = emptyList()
     destination = place
     if (ready != null) {
       useRoute(ready)
       return
     }
-    scope.launch {
+    routeJob = scope.launch {
       try {
-        useRoute(routeTo(here, place))
+        val found = routeTo(here, place)
+        if (destination == place && !navigating) useRoute(found)
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
-        message = "No route found: ${e.message}"
-        destination = null
+        if (destination == place) {
+          message = "No route found: ${e.message}"
+          destination = null
+        }
       }
     }
   }
@@ -836,18 +921,28 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   // while driving, a fresh look at traffic every few minutes; a clearly faster way takes over
   private fun checkFaster(here: Location) {
     if (!hasTraffic) return
+    if (fasterJob?.isActive == true || routeJob?.isActive == true) return
     val now = System.currentTimeMillis()
     if (now - trafficCheck < 3 * 60_000) return
-    trafficCheck = now
     val place = destination ?: return
+    val activeRoute = route ?: return
     val current = guidance?.remainingSeconds ?: return
     val model = lastModelSeconds
-    scope.launch {
-      val fresh = runCatching { routeTo(here, place) }.getOrNull() ?: return@launch
+    trafficCheck = now
+    fasterJob = scope.launch {
+      val fresh =
+        try {
+          routeTo(here, place)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: Exception) {
+          return@launch
+        }
+      if (!navigating || destination != place || route !== activeRoute) return@launch
       val saves = current - fresh.duration
       // the same way still: its fresh time keeps the arrival honest as traffic changes
-      if (navigating && model > 30) etaScale = (fresh.duration / model).coerceIn(0.6, 2.5)
-      if (navigating && saves > 120) {
+      if (model > 30) etaScale = (fresh.duration / model).coerceIn(0.6, 2.5)
+      if (saves > 120) {
         useRoute(fresh)
         spoken.clear()
         val minutes = (saves / 60).roundToInt()
@@ -900,15 +995,28 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
       message = "Waiting for your location"
       return
     }
+    routeJob?.cancel()
+    fasterJob?.cancel()
+    navigating = false
+    guidance = null
+    route = null
+    routeLine = null
+    track = null
     results = emptyList()
     destination = place
-    scope.launch {
+    routeJob = scope.launch {
       try {
-        useRoute(routeTo(here, place))
+        val found = routeTo(here, place)
+        if (destination != place) return@launch
+        useRoute(found)
         start()
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
-        message = "No route found: ${e.message}"
-        destination = null
+        if (destination == place) {
+          message = "No route found: ${e.message}"
+          destination = null
+        }
       }
     }
   }
@@ -986,6 +1094,8 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     val here = location ?: return
     destination?.let { addRecent(it) }
     navigating = true
+    trafficCheck = System.currentTimeMillis()
+    updatePowerState()
     // keeps location and spoken turns coming while another app is open or the screen is off
     NavService.start(context)
     following = true
@@ -999,6 +1109,10 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
   }
 
   fun stop() {
+    routeJob?.cancel()
+    routeJob = null
+    fasterJob?.cancel()
+    fasterJob = null
     navigating = false
     guidance = null
     speedLimit = null
@@ -1008,6 +1122,7 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
     track = null
     destination = null
     following = true
+    updatePowerState()
   }
 
   private fun publishFix(here: Location) {
@@ -1085,12 +1200,18 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   private fun reroute(here: Location) {
     val place = destination ?: return
-    scope.launch {
+    if (routeJob?.isActive == true) return
+    fasterJob?.cancel()
+    routeJob = scope.launch {
       try {
-        useRoute(routeTo(here, place))
+        val fresh = routeTo(here, place)
+        if (!navigating || destination != place) return@launch
+        useRoute(fresh)
         spoken.clear()
         speak("Rerouting")
-        guide(here)
+        guide(location ?: here)
+      } catch (e: CancellationException) {
+        throw e
       } catch (_: Exception) {
         // the next fixes try again
       }
@@ -1239,7 +1360,15 @@ class AppState(private val context: Context, private val scope: CoroutineScope) 
 
   fun close() {
     themeJob?.cancel()
-    runCatching { locationManager?.removeUpdates(listener) }
+    dispatchJob?.cancel()
+    routeJob?.cancel()
+    fasterJob?.cancel()
+    selectJob?.cancel()
+    dropPinJob?.cancel()
+    searchJob?.cancel()
+    limitJob?.cancel()
+    placesJob?.cancel()
+    pauseLocation()
     tts?.shutdown()
   }
 }

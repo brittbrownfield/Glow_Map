@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.annotation.DrawableRes
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -28,6 +29,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import app.glowmap.AppState
 import app.glowmap.Favorite
+import app.glowmap.R
+import app.glowmap.SideStatus
 import app.glowmap.Step
 import app.glowmap.instruction
 import app.glowmap.turnAngle
@@ -65,7 +68,15 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
     )
     lifecycleScope.launch {
       snapshotFlow {
-          listOf(state.navigating, state.guidance, state.route, state.destination, state.favorites)
+          listOf(
+            state.navigating,
+            state.guidance,
+            state.route,
+            state.destination,
+            state.favorites,
+            state.muted,
+            state.sideMissions,
+          )
         }
         .collect {
           syncNavigation()
@@ -134,6 +145,7 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
     val template = NavigationTemplate.Builder()
     val actions = ActionStrip.Builder()
     val guidance = state.guidance
+    val hasOpenMission = state.sideMissions.any { it.status != SideStatus.Done }
     when {
       state.navigating && guidance != null -> {
         template.setNavigationInfo(
@@ -145,16 +157,34 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
             .setRemainingTimeSeconds(seconds)
             .build()
         )
+        actions.addAction(
+          iconAction(if (state.muted) R.drawable.ic_volume_off else R.drawable.ic_volume_up) {
+            state.toggleMute()
+          }
+        )
+        actions.addAction(
+          iconAction(if (hasOpenMission) R.drawable.ic_flag else R.drawable.ic_place) {
+            screenManager.push(CarPlacesScreen(carContext, state))
+          }
+        )
         actions.addAction(action("End") { state.stop() })
       }
       state.destination != null && state.route != null -> {
         actions.addAction(action("Start") { state.start() })
         actions.addAction(action("Cancel") { state.stop() })
       }
-      else ->
+      else -> {
+        // up to 4 actions total and 2 text titles to satisfy NavigationTemplate constraints
+        actions.addAction(action("Search") { screenManager.push(CarSearchScreen(carContext, state)) })
+        actions.addAction(
+          action(if (hasOpenMission) "Missions" else "Places") {
+            screenManager.push(CarPlacesScreen(carContext, state))
+          }
+        )
         Favorite.entries.forEach { kind ->
+          val icon = if (kind == Favorite.Home) R.drawable.ic_home else R.drawable.ic_work
           actions.addAction(
-            action(kind.label) {
+            iconAction(icon) {
               val place = state.favorites[kind]
               if (place != null) state.navigateTo(place)
               else
@@ -163,6 +193,7 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
             }
           )
         }
+      }
     }
     template.setActionStrip(actions.build())
     return template.build()
@@ -170,6 +201,9 @@ class NavScreen(carContext: CarContext, private val state: AppState) : Screen(ca
 
   private fun action(title: String, onClick: () -> Unit): Action =
     Action.Builder().setTitle(title).setOnClickListener { onClick() }.build()
+
+  private fun iconAction(@DrawableRes resId: Int, onClick: () -> Unit): Action =
+    Action.Builder().setIcon(carContext.carResourceIcon(resId)).setOnClickListener { onClick() }.build()
 
   private fun carDistance(meters: Double): Distance {
     val miles = meters / METERS_PER_MILE

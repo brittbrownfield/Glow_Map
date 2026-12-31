@@ -6,12 +6,12 @@ plugins {
 
 android {
   namespace = "app.glowmap"
-  compileSdk = 35
+  compileSdk = 36
 
   defaultConfig {
     applicationId = "app.glowmap"
     minSdk = 26
-    targetSdk = 35
+    targetSdk = 36
     versionCode = (project.findProperty("glow.versionCode") as String?)?.toInt() ?: 1
     versionName = (project.findProperty("glow.versionName") as String?) ?: "dev"
     // the TomTom key for live traffic comes from the build, never from the code

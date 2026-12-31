@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
@@ -117,6 +118,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.cos
@@ -154,9 +158,25 @@ private fun Modifier.glass(shape: RoundedCornerShape = RoundedCornerShape(22.dp)
 @Composable
 fun GlowApp(state: AppState) {
   val context = LocalView.current.context
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
   var map by remember { mutableStateOf<MapLibreMap?>(null) }
   var bearing by remember { mutableDoubleStateOf(0.0) }
   var menuOpen by remember { mutableStateOf(false) }
+
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_START -> state.setSurfaceActive("phone", true)
+        Lifecycle.Event.ON_STOP -> state.setSurfaceActive("phone", false)
+        else -> Unit
+      }
+    }
+    lifecycle.addObserver(observer)
+    onDispose {
+      lifecycle.removeObserver(observer)
+      state.setSurfaceActive("phone", false)
+    }
+  }
 
   val permissions =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -199,6 +219,7 @@ fun GlowApp(state: AppState) {
         )
       }
     )
+    HorizonGlow(state.theme, driving = state.navigating, modifier = Modifier.fillMaxWidth().height(220.dp))
 
     Column(
       Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
@@ -515,6 +536,41 @@ private fun SearchPanel(state: AppState, onMenu: () -> Unit) {
   }
 }
 
+/** Theme-matched atmospheric horizon mist over the top of the tilted driving map. */
+@Composable
+private fun HorizonGlow(theme: MapTheme, driving: Boolean, modifier: Modifier = Modifier) {
+  val topColor by animateColorAsState(
+    when (theme) {
+      MapTheme.Night -> Color(0xFF070A1F)
+      MapTheme.Dusk -> Color(0xFF281733)
+      MapTheme.Day -> Color(0xFF6BAEE0)
+    },
+    tween(700),
+    label = "horizonTop",
+  )
+  val midColor by animateColorAsState(
+    when (theme) {
+      MapTheme.Night -> Color(0xFF3E146B)
+      MapTheme.Dusk -> Color(0xFFC25E44)
+      MapTheme.Day -> Color(0xFFC6DFEF)
+    },
+    tween(700),
+    label = "horizonMid",
+  )
+  val strength by animateFloatAsState(if (driving) 1F else 0.3F, tween(700), label = "horizonAlpha")
+  Box(
+    modifier.drawBehind {
+      drawRect(
+        Brush.verticalGradient(
+          0.0F to topColor.copy(alpha = 0.88F * strength),
+          0.38F to midColor.copy(alpha = 0.34F * strength),
+          1.0F to Color.Transparent,
+        )
+      )
+    }
+  )
+}
+
 @Composable
 private fun TurnCard(guidance: Guidance) {
   AnimatedContent(
@@ -531,19 +587,55 @@ private fun TurnCard(guidance: Guidance) {
 
 @Composable
 private fun TurnCardBody(guidance: Guidance) {
-  Row(
-    Modifier.fillMaxWidth().glass().padding(16.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    TurnArrow(turnAngle(guidance.step), Modifier.size(56.dp))
-    Spacer(Modifier.width(16.dp))
-    Column {
-      Text(formatDistance(guidance.toStep), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-      Text(instruction(guidance.step), color = Color.White.copy(alpha = 0.85F), fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      if (guidance.step.lanes.size > 1 && guidance.toStep < 1200) {
-        Spacer(Modifier.size(8.dp))
-        LaneRow(guidance.step.lanes)
+  // ramps from 0 at ~600 ft up to 1 right at the turn so the card lights up in peripheral vision
+  val close = (1F - (guidance.toStep / 180.0).toFloat()).coerceIn(0F, 1F)
+  val proximity by animateFloatAsState(close, tween(350), label = "turnProximity")
+  val rawProgress =
+    if (guidance.step.distance > 1.0) (1.0 - guidance.toStep / guidance.step.distance).toFloat().coerceIn(0F, 1F)
+    else close
+  val progress by animateFloatAsState(rawProgress, tween(350), label = "turnProgress")
+  val shape = RoundedCornerShape(22.dp)
+  val borderColor = lerp(GlassEdge, Pink, proximity * 0.9F)
+  val borderWidth = if (proximity > 0.35F) 2.dp else 1.dp
+
+  Column(
+    Modifier.fillMaxWidth()
+      .clip(shape)
+      .background(Glass)
+      .drawBehind {
+        if (proximity > 0.02F) {
+          drawRect(
+            Brush.horizontalGradient(
+              0.0F to Pink.copy(alpha = 0.24F * proximity),
+              0.55F to Pink.copy(alpha = 0.07F * proximity),
+              1.0F to Color.Transparent,
+            )
+          )
+        }
       }
+      .border(borderWidth, borderColor, shape)
+  ) {
+    Row(
+      Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      TurnArrow(turnAngle(guidance.step), Modifier.size(56.dp))
+      Spacer(Modifier.width(16.dp))
+      Column {
+        Text(formatDistance(guidance.toStep), color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(instruction(guidance.step), color = Color.White.copy(alpha = 0.85F), fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (guidance.step.lanes.size > 1 && guidance.toStep < 1200) {
+          Spacer(Modifier.size(8.dp))
+          LaneRow(guidance.step.lanes)
+        }
+      }
+    }
+    Box(Modifier.fillMaxWidth().height(3.5.dp).background(Color.White.copy(alpha = 0.12F))) {
+      Box(
+        Modifier.fillMaxWidth(progress.coerceAtLeast(0.02F))
+          .fillMaxHeight()
+          .background(Brush.horizontalGradient(listOf(Pink, Color(0xFFFFB8EC))))
+      )
     }
   }
 }
@@ -882,7 +974,7 @@ private fun MenuButton(alert: Boolean = false, onClick: () -> Unit) {
  * A specific place named in a mission, like "Whataburger" in "Dinner: Whataburger": what's left once
  * the quick-button words are taken out. Null when it's only general words.
  */
-private fun missionPlaceName(text: String): String? {
+internal fun missionPlaceName(text: String): String? {
   val general = setOf("milk", "groceries", "grocery", "pharmacy", "coffee", "gas", "dinner", "lunch", "food", "and", "maybe", "some", "get", "pick up", "please")
   val parts =
     text.split(',', ':', '+', '&', '\n').map { it.trim() }

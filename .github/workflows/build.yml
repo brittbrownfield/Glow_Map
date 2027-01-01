@@ -80,3 +80,37 @@ jobs:
             --title "Glow Map build ${GITHUB_RUN_NUMBER}" \
             --notes "Built from commit ${GITHUB_SHA::7}." \
             --latest
+      - name: Check Google Play upload secret
+        id: play_secret
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret not set; skipping Google Play upload."
+          fi
+      - name: Upload AAB to Google Play (Internal testing)
+        id: play_upload
+        if: steps.play_secret.outputs.configured == 'true'
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.glowmap
+          releaseFiles: glow-map.aab
+          releaseName: "${{ github.run_number }} (glow-${{ github.run_number }})"
+          tracks: internal
+          status: completed
+      - name: Upload AAB to Google Play as draft (fallback for draft app)
+        if: steps.play_secret.outputs.configured == 'true' && steps.play_upload.outcome == 'failure'
+        uses: r0adkll/upload-google-play@v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.glowmap
+          releaseFiles: glow-map.aab
+          releaseName: "${{ github.run_number }} (glow-${{ github.run_number }})"
+          tracks: internal
+          status: draft
+
